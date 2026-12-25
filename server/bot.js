@@ -10,7 +10,7 @@ export function planBotTrading(engine) {
   const s = engine.state;
   const rng = engine.rng;
   const now = engine.now();
-  const T = Math.max(4000, Math.round(GAME.PHASES.trading * (s.speedScale || 1)));
+  const T = Math.max(4000, GAME.PHASES.trading);
   const atFrac = (f) => now + Math.round(T * Math.max(0.005, Math.min(0.92, f)));
   const tasks = [];
   const add = (at, label, fn) => tasks.push({ at, label, run: fn });
@@ -139,17 +139,21 @@ export function planBotTrading(engine) {
         add(atFrac(frac), `snipe:${bot.name}`, safe(() => engine.useCard(bot.id, { card: 'snipe' })));
         continue;
       }
-      if (bot.cards.short > 0 && !usedShort.done && rng.chance(0.42)) {
+      if (!usedShort.done && rng.chance(0.34)) {
         usedShort.done = true;
-        const cnpc = engine._getStock('cnpc');
-        const shortPool = nonCnpc();
-        let targetStock = null;
-        if (cnpc && cnpc.listed && !cnpc.delisted && rng.chance(0.4)) targetStock = cnpc;
-        else if (shortPool.length) targetStock = rng.pick(shortPool);
-        if (targetStock) {
-          add(atFrac(frac), `short:${bot.name}`, safe(() => engine.useCard(bot.id, { card: 'short', stockId: targetStock.id })));
+        const shortPool = nonCnpc().filter((c) => !(bot.isInsider && validTarget && c.id === target.id));
+        if (shortPool.length) {
+          const targetStock = rng.pick(shortPool);
+          const qty = rng.pick([200, 300, 500, 1000]);
+          add(atFrac(frac), `short:${bot.name}`, safe(() => engine.trade(bot.id, { side: 'short', stockId: targetStock.id, qty })));
           continue;
         }
+      }
+      if (bot.shorts?.length && rng.chance(0.28)) {
+        const ids = [...new Set(bot.shorts.map((x) => x.stockId))];
+        const sid = rng.pick(ids);
+        add(atFrac(frac), `cover:${bot.name}`, safe(() => engine.trade(bot.id, { side: 'cover', stockId: sid })));
+        continue;
       }
       if (i > 0 && bot.cash > 48000 && !usedMargin.done && rng.chance(0.2)) {
         const pick = pickStock();

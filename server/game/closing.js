@@ -10,7 +10,7 @@ import {
 import { round2 } from './util.js';
 import { fallbackBossSpeech } from '../ai.js';
 
-const CARD_SUBSIDY_POOL = ['snipe', 'exempt', 'shield'];
+const CARD_SUBSIDY_POOL = ['snipe', 'exempt'];
 
 export const closingMethods = {
   // ───────────────────────── 收盘结算 ─────────────────────────
@@ -35,6 +35,8 @@ export const closingMethods = {
       snipes: [],
       marginLiquidations: [],
       shortSettlements: [],
+      shortBorrowFees: [],
+      shortFinalCovers: [],
       bubble: false,
       allianceFormed: false,
       comeback: [],
@@ -132,9 +134,13 @@ export const closingMethods = {
           const info = this._liquidateMargin(p, sid, 'bubble', report);
           if (info) forcedMargin.push(info);
         }
-        for (const sh of [...p.shorts]) {
-          const info = this._settleShort(p, sh, 'bubble', report);
-          if (info) forcedShorts.push(info);
+        if (p.shorts?.length) forcedShorts.push(...this._forceCloseAllShorts(p, 'bubble', { noImpact: true }));
+      }
+      for (const fund of s.funds || []) {
+        if (fund.shorts?.length) {
+          const cov = this._forceCloseAllShorts(fund, 'bubble', { noImpact: true });
+          forcedShorts.push(...cov);
+          fund.nav = round2(this._fundNav(fund));
         }
       }
       this._highlight({
@@ -171,11 +177,9 @@ export const closingMethods = {
       report.bubbleDetail = { indexBefore, realtyCount, financeCount, forcedMargin, forcedShorts };
     }
 
-    // 4. 到期做空结算（2021 逼空与泡沫强平已在前面处理）
-    for (const p of s.players) {
-      const due = p.shorts.filter((sh) => sh.settleRound <= s.round);
-      for (const sh of due) this._settleShort(p, sh, 'due', report);
-    }
+    // 4. 融券维持担保检查 + 借券费用：按本轮收盘价计费（2021 逼空与泡沫强平已在前面处理）
+    this._checkShortRiskAll();
+    this._accrueShortBorrowFees(report);
 
     // 5. 融资仓位：跌破入场价 20% 强制平仓；第 10 轮全部清算
     for (const p of s.players) {
@@ -249,7 +253,7 @@ export const closingMethods = {
         p.cards.exempt -= 1;
         exemptCount += 1;
         feePayments.push({ playerId: p.id, name: p.name, amount: 0, exempt: true });
-        this._notice(p.id, '【保护费豁免令】生效：本轮 8% 保护费已豁免，卡牌消耗', 'shield');
+        this._notice(p.id, '【保护费豁免令】生效：本轮 8% 保护费已豁免，卡牌消耗', 'card');
         this._log('protection_fee_exempt', { playerId: p.id, round: s.round });
         continue;
       }
@@ -258,7 +262,7 @@ export const closingMethods = {
         p.cash -= fee;
         totalFees += fee;
         feePayments.push({ playerId: p.id, name: p.name, amount: fee, exempt: false });
-        this._notice(p.id, `【掰帮保护费】按总资产 8% 扣除 ¥${fee.toLocaleString()}（帮外人）`, 'expense');
+        this._notice(p.id, `【掰帮保护费】按总净资产 8% 扣除 ¥${fee.toLocaleString()}（帮外人）`, 'expense');
         this._log('protection_fee', { playerId: p.id, round: s.round, fee, base: round2(feeBase.get(p.id) || 0), cashAfter: p.cash });
       } else {
         feePayments.push({ playerId: p.id, name: p.name, amount: 0, exempt: false });
@@ -556,22 +560,6 @@ export const closingMethods = {
     return { playerId: player.id, stockId, net, reason };
   },
 
-  _settleShort(player, short, reason, report = null) {
-    const c = this._getStock(short.stockId);
-    const exit = c && !c.delisted ? c.price : 0;
-    const pnl = round2((short.entry - exit) * short.shares);
-    player.cash += pnl;
-    player.shorts = player.shorts.filter((sh) => sh.id !== short.id);
-    this._notice(
-      player.id,
-      `【做空结算】${c?.name || short.stockId} 空单 ${short.shares} 股：开仓 ¥${short.entry.toFixed(2)} → 平仓 ¥${exit.toFixed(2)}，${pnl >= 0 ? '盈利' : '亏损'} ¥${Math.abs(pnl).toLocaleString()}（${reason === 'bubble' ? '泡沫引爆强平' : reason === 'squeeze' ? '散户逼空爆仓' : '到期结算'}）`,
-      pnl >= 0 ? 'income' : 'danger',
-    );
-    this._log('short_settled', { playerId: player.id, stockId: short.stockId, shares: short.shares, entry: short.entry, exit, pnl, reason, round: this.state.round });
-    if (report) report.shortSettlements.push({ playerId: player.id, stockId: short.stockId, pnl, reason });
-    return { playerId: player.id, stockId: short.stockId, pnl, reason };
-  },
-
   finishClosing() {
     const s = this.state;
     if (s.status !== 'playing') throw new Error('对局已结束');
@@ -581,10 +569,24 @@ export const closingMethods = {
     for (const leak of s.leaks.filter((l) => !l.resolved)) {
       this._resolveLeak(leak, 'keep', { auto: true, actorId: leak.recipientId });
     }
-    // 安全兜底：清理任何残留的融资/做空仓位
+    // 安全兜底：清理任何残留的融资/做空仓位（融券按收盘价盯市买券还券；不再有到期结算券）
+    const isFinalRound = s.round >= GAME.TOTAL_ROUNDS;
     for (const p of s.players) {
       for (const sid of Object.keys(p.margin)) this._liquidateMargin(p, sid, 'final');
-      for (const sh of [...p.shorts]) this._settleShort(p, sh, 'due');
+      if (isFinalRound && p.shorts?.length) {
+        const cov = this._forceCloseAllShorts(p, 'final', { noImpact: true });
+        for (const x of cov) this._log('short_final_cover', { playerId: p.id, ...x });
+      }
+    }
+    for (const fund of s.funds || []) {
+      if (isFinalRound && fund.shorts?.length) {
+        const cov = this._forceCloseAllShorts(fund, 'final', { noImpact: true });
+        fund.nav = round2(this._fundNav(fund));
+        fund.finalNav = fund.nav;
+      } else {
+        fund.nav = round2(this._fundNav(fund));
+        fund.finalNav = fund.nav;
+      }
     }
     if (s.round >= GAME.TOTAL_ROUNDS) {
       const rows = this.refreshRankings();
@@ -600,13 +602,13 @@ export const closingMethods = {
         icon: 'crown',
         kicker: '终局结算 · 第 10 轮收盘',
         title: '资本之王诞生',
-        subtitle: `${champion.p.name} 以 ¥${Math.round(champion.b.total).toLocaleString()} 总资产登顶`,
+        subtitle: `${champion.p.name} 以 ¥${Math.round(champion.b.total).toLocaleString()} 总净资产登顶`,
         lines: rows.slice(0, 3).map((r, i) => `${['冠军', '亚军', '季军'][i]}：${r.p.name} · ¥${Math.round(r.b.total).toLocaleString()}`),
         durationMs: 3400,
         markerLabel: '终局结算 · 资产榜揭晓',
         markerDetail: `冠军：${champion.p.name}（¥${Math.round(champion.b.total).toLocaleString()}）；亚军：${rows[1]?.p.name || '—'}；季军：${rows[2]?.p.name || '—'}`,
       });
-      this._sys(`【终局结算】第 10 轮收盘！资本之王：${champion.p.name}（总资产 ¥${Math.round(champion.b.total).toLocaleString()}）`, {
+      this._sys(`【终局结算】第 10 轮收盘！资本之王：${champion.p.name}（总净资产 ¥${Math.round(champion.b.total).toLocaleString()}）`, {
         kind: 'news',
         tone: 'gold',
         ticker: true,
@@ -635,6 +637,9 @@ export const closingMethods = {
             marginValue: round2(r.b.marginValue),
             marginDebt: round2(r.b.marginDebt),
             gangEquity: round2(r.b.gangEquity),
+            shortCollateral: round2(r.b.shortCollateral || 0),
+            shortLiability: round2(r.b.shortLiability || 0),
+            shortEquity: round2(r.b.shortEquity || 0),
           },
           gangName: r.p.gangId ? this._findGang(r.p.gangId)?.name || null : null,
           isInsider: r.p.isInsider,

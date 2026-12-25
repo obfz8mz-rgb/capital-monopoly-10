@@ -506,7 +506,7 @@ export const overlayRenderers = {
     drawText(c, 'FINAL SETTLEMENT · 第 10 轮收盘', 960, 48, { size: 11, weight: 800, color: P.gold, align: 'center', letterSpacing: 3, numeric: true });
     drawText(c, '资本之王诞生', 960, 88, { size: 38, weight: 900, color: P.text, align: 'center' });
     const champion = final.rankings[0];
-    drawText(c, `${champion.name} 以 ${formatMoney(champion.assets)} 总资产登顶`, 960, 126, { size: 14, weight: 600, color: P.muted, align: 'center' });
+    drawText(c, `${champion.name} 以 ${formatMoney(champion.assets)} 总净资产登顶`, 960, 126, { size: 14, weight: 600, color: P.muted, align: 'center' });
 
     // 冠军展示
     drawIcon(c, 'crown', 960, 164, 36, P.gold);
@@ -532,7 +532,7 @@ export const overlayRenderers = {
     const lh = 516;
     fillRound(c, lx, ly, lw, lh, 18, P.panelSoft, withAlpha(P.gold, 0.3), 1.2);
     drawText(c, '终局资产榜', lx + 24, ly + 24, { size: 12.5, weight: 800, color: P.gold, letterSpacing: 1 });
-    drawText(c, '总资产 = 现金 + 股票市值 + 帮派权益 − 融资负债', lx + lw - 24, ly + 24, { size: 9.8, weight: 500, color: P.dim, align: 'right' });
+    drawText(c, '总净资产 = 现金 + 股票 + 帮派权益 + 融券权益 − 融资负债 − 融券负债', lx + lw - 24, ly + 24, { size: 9.8, weight: 500, color: P.dim, align: 'right' });
     c.strokeStyle = 'rgba(148,163,184,0.16)';
     c.beginPath();
     c.moveTo(lx + 20, ly + 40);

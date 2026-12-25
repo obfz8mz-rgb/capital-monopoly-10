@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>POV 回放 · 资本大富翁：十人商战</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%92%B0%3C/text%3E%3C/svg%3E" />
+  <style>
+    body { margin: 0; background: #050b16; color: #e2e8f0; font-family: system-ui, 'Microsoft YaHei', sans-serif; overflow: hidden; }
+    #replay-root { position: fixed; inset: 0; display: flex; flex-direction: column; }
+    #replay-bar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: #0b1424; border-bottom: 1px solid rgba(148,163,184,.25); z-index: 5; flex-wrap: wrap; }
+    #replay-bar select, #replay-bar button { background: #13213A; color: #E2E8F0; border: 1px solid rgba(148,163,184,.35); border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+    #replay-bar button.primary { background: #FCD34D; color: #1E293B; font-weight: 800; border-color: transparent; }
+    #replay-progress { height: 5px; background: rgba(148,163,184,.18); flex: 1 1 180px; border-radius: 3px; overflow: hidden; min-width: 120px; }
+    #replay-progress > div { height: 100%; width: 0%; background: #22D3EE; }
+    #replay-meta { font-size: 12px; color: #94A3B8; white-space: nowrap; }
+    #replay-stage { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at 50% 40%, #0e1d36, #050b16 75%); }
+    #replay-stage .game-frame { position: relative !important; width: min(100%, calc((100vh - 58px) * 16 / 9)) !important; aspect-ratio: 16 / 9; height: auto !important; max-height: calc(100vh - 58px); margin: auto; border-radius: 12px; overflow: hidden; }
+    #replay-stage canvas { width: 100% !important; height: 100% !important; display: block; }
+    #replay-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; background: rgba(5,11,22,.88); z-index: 10; text-align: center; padding: 20px; }
+    #replay-overlay.hidden { display: none; }
+    #replay-overlay input, #replay-overlay select { background: #13213A; color: #E2E8F0; border: 1px solid rgba(148,163,184,.35); border-radius: 8px; padding: 8px 12px; }
+    #replay-overlay .err { color: #FB7185; max-width: 680px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="replay-root">
+    <div id="replay-bar" class="hidden">
+      <strong>POV 回放</strong>
+      <label>玩家 <select id="replay-player"></select></label>
+      <button id="replay-toggle" class="primary">暂停</button>
+      <label>速度 <select id="replay-speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+      <div id="replay-progress"><div></div></div>
+      <span id="replay-time">0:00</span>
+      <span id="replay-meta">—</span>
+    </div>
+    <div id="replay-stage">
+      <div id="replay-overlay">
+        <strong style="font-size:18px">打开一局已归档 POV 回放</strong>
+        <div style="font-size:13px;color:#94A3B8">输入房间号、Game ID、玩家；或直接打开 <code>/replay?room=房间号&amp;game=game_xxx&amp;player=玩家ID</code></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+          <input id="replay-room" placeholder="房间号，如 LVCU" />
+          <input id="replay-game" placeholder="Game ID，如 game_123" />
+          <select id="replay-player-sel"></select>
+          <button id="replay-load" class="primary">加载回放</button>
+        </div>
+        <div id="replay-error" class="err"></div>
+      </div>
+      <div class="stage-frame game-frame" id="game-frame">
+        <canvas id="game-canvas" width="3840" height="2160"></canvas>
+        <div id="chat-input-wrap" class="chat-input-wrap hidden"><input id="chat-input" type="text" /><button id="chat-send"></button></div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/js/replay.js"></script>
+</body>
+</html>

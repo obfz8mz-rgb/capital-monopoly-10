@@ -12,6 +12,7 @@ import { planBotTrading } from './bot.js';
 import { archiveGame } from './archive.js';
 import { llmConfigured, generateLLMSpeech } from './ai.js';
 import { sanitizeAvatarUrl } from './avatar.js';
+import { createReplayRecorder, viewHash } from './replay.js';
 
 const LOBBY_TICK_MS = 40;
 const GAME_TICK_MS = 120;
@@ -82,6 +83,9 @@ export class Room {
     this.finishedAt = null;
     this.lastHumanActivity = Date.now();
     this.archiveInfo = null;
+    this.replayRecorder = null;
+    this.replayInfo = null;
+    this._replayHashes = {};
   }
 
   get channel() {
@@ -673,6 +677,12 @@ export class Room {
       roomCode: this.code,
     });
     this.game.start();
+    try {
+      this.replayRecorder = createReplayRecorder(this);
+    } catch (err) {
+      console.error(`[room ${this.code}] replay recorder init failed`, err);
+      this.replayRecorder = null;
+    }
     this.gameStartedAt = Date.now();
     this.phaseEndsAt = Date.now() + Math.round(GAME.PHASES.opening * this.speedScale);
     this.game.state.phaseEndsAt = this.phaseEndsAt;
@@ -717,6 +727,12 @@ export class Room {
     this.game._log(`room_${type}`, data);
   }
 
+  /** 交易期时长：用户模式一律固定 240s；仅自动化测试可用环境变量临时缩短（不进入前端选项） */
+  _tradingMs() {
+    const testMs = Number(process.env.CM_TEST_TRADING_MS);
+    return Number.isFinite(testMs) && testMs >= 2000 ? Math.round(testMs) : GAME.PHASES.trading;
+  }
+
   enterRolling(now = Date.now()) {
     const g = this.game.state;
     this.game.beginRolling();
@@ -747,7 +763,7 @@ export class Room {
     this.botTasks = [];
     this.game.resolveDice();
     const g = this.game.state;
-    this.phaseEndsAt = now + Math.round(GAME.PHASES.trading * this.speedScale);
+    this.phaseEndsAt = now + this._tradingMs();
     g.phaseEndsAt = this.phaseEndsAt;
     this.autoRollDone = false;
     try {
@@ -786,11 +802,21 @@ export class Room {
   }
 
   onGameFinished() {
+    // 先广播/记录终局帧（终局排名、终局高光与最终状态），再封存回放与归档
+    try { this.flushGame(); } catch (err) { console.error(`[room ${this.code}] final flush failed`, err); }
     // 若房主已离线，把房主转给仍在线的真人玩家，保证可以重开
     if (this.hostId && !this.players.find((p) => p.id === this.hostId && p.isHuman && p.socketId)) {
       const nextHost = this.players.find((p) => p.isHuman && p.socketId) || this.players.find((p) => p.isHuman);
       if (nextHost) this.hostId = nextHost.id;
       this._syncHostFlags();
+    }
+    try {
+      if (this.replayRecorder) {
+        this.replayInfo = this.replayRecorder.finish();
+        this.replayRecorder = null;
+      }
+    } catch (err) {
+      console.error(`[room ${this.code}] replay finalize failed`, err);
     }
     try {
       this.archiveInfo = archiveGame(this);
@@ -856,9 +882,32 @@ export class Room {
 
   flushGame() {
     if (!this.game) return;
-    this.broadcastGame();
     const events = this.game.takeEvents();
+    this._replayHashes = {};
+    this.broadcastGame();
+    if (this.replayRecorder) {
+      for (const p of this.game.state.players) {
+        if (!this._replayHashes[p.id]) {
+          try {
+            const v = this.game.viewFor(p.id);
+            if (v) this._replayHashes[p.id] = viewHash(v);
+          } catch { /* ignore */ }
+        }
+      }
+    }
     if (events.length) this.emitGameEvents(events);
+    try {
+      if (this.replayRecorder) {
+        const state = JSON.parse(JSON.stringify(this.game.state));
+        this.replayRecorder.record({ state, events, hashes: this._replayHashes });
+      }
+    } catch (err) {
+      console.error(`[room ${this.code}] replay record failed`, err);
+    }
+  }
+
+  recordClientUi(playerId, payload = {}) {
+    if (this.replayRecorder) this.replayRecorder.recordUi(playerId, payload);
   }
 
   emitGameEvents(events) {
@@ -877,6 +926,7 @@ export class Room {
           view.you.isHost = p.id === this.hostId;
           view.hostId = this.hostId;
           this.io.to(p.socketId).emit('game:state', view);
+          this._replayHashes[p.id] = viewHash(view);
         }
       } catch (err) {
         console.error(`[room ${this.code}] broadcastGame error for ${p.name}`, err);

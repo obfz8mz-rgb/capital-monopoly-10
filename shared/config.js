@@ -5,8 +5,8 @@
 
 export const GAME = {
   TOTAL_ROUNDS: 10,
-  START_CASH: 100000,
-  SHARES: 10000,
+  START_CASH: 300000,
+  SHARES: 1000000,
   CONTROL_SHARES: 1000,
   RENT_RATE: 0.2,
   PROTECTION_RATE: 0.08,
@@ -38,14 +38,44 @@ export const GAME = {
     opening: 10000,
     rollingMax: 15000,
     autoRollAt: 8000,
-    trading: 35000,
+    trading: 240000,
     closing: 9000,
     countdown: 3000,
   },
   SPEED_OPTIONS: [
-    { id: 'standard', label: '标准节奏', detail: '单轮 60–80 秒 · 约 12–15 分钟', scale: 1 },
-    { id: 'fast', label: '极速演练', detail: '阶段时长 ×0.35 · 约 4–5 分钟', scale: 0.35 },
+    { id: 'standard', label: '标准节奏', detail: '每轮交易 4 分钟 · 整局约 45–50 分钟', scale: 1 },
+    { id: 'fast', label: '快速转场', detail: '仅压缩开盘/掷骰/收盘，交易仍为 4 分钟', scale: 0.35 },
   ],
+};
+
+/** v2 市场：隐藏量化基金、做市流动性、融券与冲击模型 */
+export const MARKET_V2 = {
+  QUANT_FUND_COUNT: 30,
+  QUANT_CAPITAL_BANDS: [
+    { count: 10, min: 200000, max: 400000 },
+    { count: 10, min: 400000, max: 700000 },
+    { count: 10, min: 700000, max: 1000000 },
+  ],
+  QUANT_TICK_MS: 1000,
+  QUANT_TICK_BUDGET_RATIO: 0.06,
+  QUANT_MAX_ORDERS_PER_TICK: 3,
+  /** 每只股票开盘双边基础盘口挂单额下限（元） */
+  BASE_BOOK_VALUE: 300000,
+  /** 单笔冲击：订单名义金额 / 基础流动性 × IMPACT_K，封顶 MAX_IMPACT */
+  IMPACT_K: 0.03,
+  MAX_IMPACT: 0.08,
+  /** 单笔玩家市价单数量上限（股）；v2 下可交易数量大幅提高，默认按 100 股步进 */
+  MAX_ORDER_SHARES: 200000,
+  QUANT_SNAPSHOT_KEEP: 120,
+};
+
+/** 正式融券（证券借贷）参数 */
+export const SHORT_CONFIG = {
+  INITIAL_MARGIN_RATIO: 0.5,
+  MAINTENANCE_RATIO: 1.3,
+  BORROW_FEE_RATE_PER_ROUND: 0.003,
+  /** 每股可借券上限：总股本的 30% */
+  LENDABLE_RATIO: 0.3,
 };
 
 export const CHARACTERS = [
@@ -216,14 +246,14 @@ export const CELL_KIND = {
  * 12 公司格 + 4 黑天鹅 + 4 高收益风口 + 4 互联网事件 + 4 帮派/黑市 = 28
  */
 export const BOARD_CELLS = [
-  { pos: 0, kind: 'gang', variant: 'short', name: '黑市·做空', sub: '匿名做空券', desc: '花 ¥6,000 购买【匿名做空券】，可选中股票做空 500 股并打压股价 6%。' },
+  { pos: 0, kind: 'windfall', variant: 'subsidy', name: '政策补贴', sub: '风口格', desc: '现金 +¥20,000。' },
   { pos: 1, kind: 'company', companyId: 'tech_penguin' },
   { pos: 2, kind: 'windfall', variant: 'subsidy', name: '政策补贴', sub: '风口格', desc: '现金 +¥20,000。' },
   { pos: 3, kind: 'swan', index: 0, name: '未知异动', desc: '踩中触发随机市场异动（每格整局仅触发一次）。' },
   { pos: 4, kind: 'company', companyId: 'tech_leader' },
   { pos: 5, kind: 'internet', variant: 'lao', name: '已老实', sub: '互联网梗', desc: '现金 -¥2,000，并收获一句“已老实”。' },
   { pos: 6, kind: 'company', companyId: 'tech_cloud' },
-  { pos: 7, kind: 'gang', variant: 'shield', name: '黑市·免死', sub: '免死金牌', desc: '花 ¥8,000 购买【免死金牌】，踩中未知异动格时自动抵消。' },
+  { pos: 7, kind: 'windfall', variant: 'unicorn', name: '独角兽分红', sub: '风口格', desc: '现金 +¥8,000，科技板块全部 +8%。' },
   { pos: 8, kind: 'company', companyId: 'realty_pie' },
   { pos: 9, kind: 'windfall', variant: 'unicorn', name: '独角兽分红', sub: '风口格', desc: '现金 +¥8,000，科技板块全部 +8%。' },
   { pos: 10, kind: 'swan', index: 1, name: '未知异动', desc: '踩中触发随机市场异动（每格整局仅触发一次）。' },
@@ -298,27 +328,11 @@ export const INTERNET_EVENTS = {
 };
 
 export const BLACK_MARKET = {
-  short: { card: 'short', name: '匿名做空券', cost: 6000, desc: '选中股票后做空 500 股并立刻打压 -6%，下一轮结算。' },
-  shield: { card: 'shield', name: '免死金牌', cost: 8000, desc: '踩中未知异动格时自动抵消该次异动。' },
   exempt: { card: 'exempt', name: '保护费豁免令', cost: 5000, desc: '下一次被收掰帮保护费时自动豁免。' },
   intel: { card: null, name: '黑市情报', cost: 4000, desc: '随机截获一条群聊记录；若无群聊则打探本轮帮主护盘目标。' },
 };
 
 export const CARDS = {
-  short: {
-    id: 'short',
-    name: '匿名做空券',
-    icon: 'short',
-    desc: '交易期在股市选中目标后使用：以当前价做空 500 股并立刻打压股价 6%。下一轮收盘结算，跌幅越大赚得越多。',
-    shortDesc: '选中股票 → 做空 500 股 · 下一轮结算',
-  },
-  shield: {
-    id: 'shield',
-  name: '免死金牌',
-    icon: 'shield',
-  desc: '踩中未知异动格时自动抵消本次异动的全部效果，并消耗此牌。',
-  shortDesc: '自动抵消一次你踩中的未知异动',
-  },
   exempt: {
     id: 'exempt',
     name: '保护费豁免令',

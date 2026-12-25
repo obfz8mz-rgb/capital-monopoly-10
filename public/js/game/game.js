@@ -98,7 +98,7 @@ export class GameView {
     this.playersById = new Map();
     this.companiesById = new Map();
     this.stockSelectedId = null;
-    this.qtyPreset = 500;
+    this.qtyPreset = 1000;
     this.panelOpen = false;
     this.activeTab = 'stocks';
     this.stockScroll = 0;
@@ -231,7 +231,7 @@ export class GameView {
     this.playersById.clear();
     this.companiesById.clear();
     this.stockSelectedId = null;
-    this.qtyPreset = 500;
+    this.qtyPreset = 1000;
     this.panelOpen = false;
     this.activeTab = 'stocks';
     this.stockScroll = 0;
@@ -809,6 +809,23 @@ export class GameView {
       } catch (err) {
         console.error('render error', err);
         this.renderFatal(err);
+      }
+      // 回放 UI 遥测：每秒上报当前页签/选中股票/面板/主题/视口（不带任何对局指令）
+      if (!this._replayMode && this._attached && this.state && this.net && ts - (this._lastUiBeat || 0) > 1200) {
+        this._lastUiBeat = ts;
+        try {
+          this.net.emit('client:ui', {
+            tab: this.activeTab || 'stocks',
+            selected: this.stockSelectedId || null,
+            panelOpen: !!this.panelOpen,
+            modal: this.modal?.type || null,
+            highlight: !!this.activeHighlight,
+            theme: this.theme?.id || this.theme?.name || null,
+            width: window.innerWidth,
+            height: window.innerHeight,
+            dpr: window.devicePixelRatio || 1,
+          });
+        } catch { /* ignore telemetry errors */ }
       }
     }
     this.raf = requestAnimationFrame(this._bound.loop);
@@ -1449,7 +1466,6 @@ export class GameView {
       if (s.you.windfallDoubleActive) tips.push(`风口翻倍 · 剩余至第 ${s.you.windfallDoubleUntil} 轮`);
       if (s.you.leftBoss) tips.push('已叛变退帮');
       if (s.you.cards?.exempt) tips.push('保护费豁免待命');
-    if (s.you.cards?.shield) tips.push('免死金牌待命');
       if (!tips.length) tips.push(s.you.isBossInsider ? '你本轮是掰帮帮内人 · 免 8% 保护费' : '帮外人 · 本轮需缴 8% 保护费');
       drawText(c, tips.join('   ·   '), 880, 789, { size: 11.2, weight: 600, color: P.muted, align: 'center', maxWidth: 540 });
     }
@@ -1517,9 +1533,9 @@ export class GameView {
       fillRound(c, x + 76, cy + 35, tagW, 17, 8.5, tagBg, withAlpha(tagCol, 0.35), 1);
       drawText(c, tagText, x + 76 + tagW / 2, cy + 44, { size: 9.5, weight: 700, color: tagCol, align: 'center' });
       if (p.bailoutUsed) drawText(c, '天台', x + 76 + tagW + 8, cy + 44, { size: 9, weight: 600, color: P.muted });
-      // 总资产
+      // 总净资产
       drawText(c, formatMoney(p.assets), x + w - 12, cy + 24, { size: 16.5, weight: 800, color: P.text, align: 'right', numeric: true });
-      drawText(c, isMe ? '你的总资产' : '总资产', x + w - 12, cy + 44, { size: 8.8, weight: 500, color: P.dim, align: 'right' });
+      drawText(c, isMe ? '你的总净资产' : '总净资产', x + w - 12, cy + 44, { size: 8.8, weight: 500, color: P.dim, align: 'right' });
     });
 
     // 我的资产摘要
@@ -1528,7 +1544,7 @@ export class GameView {
     fillRound(c, x, sy, w, sh, 14, P.panel, P.panelBorder, 1);
     const me = s.you;
     const b = me.breakdown;
-    drawText(c, '我的资产', x + 14, sy + 20, { size: 12.5, weight: 800, color: P.gold });
+    drawText(c, '我的总净资产', x + 14, sy + 20, { size: 12.5, weight: 800, color: P.gold });
     let role = me.isBossInsider ? '掰帮帮内人' : me.gangName ? `${me.gangRole === 'leader' ? '帮主' : '成员'} · ${me.gangName}` : '散人';
     drawText(c, role, x + w - 14, sy + 20, { size: 10, weight: 600, color: me.isBossInsider ? P.gold : me.gangName ? P.cyan : P.muted, align: 'right', maxWidth: 160 });
     drawText(c, formatMoney(me.totalAssets), x + 14, sy + 45, { size: 23, weight: 800, color: P.text, numeric: true });
@@ -1538,10 +1554,12 @@ export class GameView {
       ['股票市值', formatMoney(b.stocks + b.marginValue), P.text],
       ['帮派权益', formatMoney(b.gangEquity), P.text],
       ['融资负债', b.marginDebt > 0 ? `-${formatMoney(b.marginDebt).replace('¥', '¥')}` : '¥0', b.marginDebt > 0 ? P.up : P.dim],
+      ['融券权益', formatMoney(b.shortEquity || 0), P.text],
+      ['融券负债', (b.shortLiability || 0) > 0 ? `-${formatMoney(b.shortLiability)}` : '¥0', (b.shortLiability || 0) > 0 ? P.up : P.dim],
     ];
     rows.forEach((r, i) => {
       const rx = x + 14 + (i % 2) * 148;
-      const ry = sy + 68 + Math.floor(i / 2) * 18;
+      const ry = sy + 68 + Math.floor(i / 2) * 16;
       drawText(c, r[0], rx, ry, { size: 10, weight: 500, color: P.muted });
       drawText(c, r[1], rx + 132, ry, { size: 10.5, weight: 700, color: r[2], align: 'right', numeric: true });
     });
@@ -1549,7 +1567,6 @@ export class GameView {
       const badges = [];
       if (me.isInsider) badges.push('帮内');
       if (me.cards.exempt) badges.push(`豁免×${me.cards.exempt}`);
-      if (me.cards.shield) badges.push(`免死×${me.cards.shield}`);
       if (me.windfallDoubleActive) badges.push('风口翻倍');
       if (me.bailoutUsed) badges.push('已用天台');
       if (me.leftBoss) badges.push('已叛变');
@@ -1557,12 +1574,12 @@ export class GameView {
       badges.slice(0, 4).forEach((bt) => {
         const bw = measureText(c, bt, 9, 700) + 12;
         if (bx + bw > x + w - 10) return;
-        fillRound(c, bx, sy + 94, bw, 16, 8, withAlpha(P.gold, 0.13), withAlpha(P.gold, 0.32), 1);
-        drawText(c, bt, bx + bw / 2, sy + 102.5, { size: 9, weight: 700, color: P.gold, align: 'center' });
+        fillRound(c, bx, sy + 116, bw, 16, 8, withAlpha(P.gold, 0.13), withAlpha(P.gold, 0.32), 1);
+        drawText(c, bt, bx + bw / 2, sy + 124.5, { size: 9, weight: 700, color: P.gold, align: 'center' });
         bx += bw + 5;
       });
-      if (!badges.length) drawText(c, '暂无增益状态', x + 14, sy + 102, { size: 9.5, weight: 500, color: P.dim });
-      drawText(c, '总资产 = 现金 + 股票市值 + 帮派权益 − 融资负债', x + 14, sy + sh - 12, { size: 8.6, weight: 500, color: withAlpha(P.dim, 0.85), maxWidth: w - 28 });
+      if (!badges.length) drawText(c, '暂无增益状态', x + 14, sy + 124, { size: 9.5, weight: 500, color: P.dim });
+      drawText(c, '总净资产 = 现金 + 股票 + 帮派权益 + 融券权益 − 融资负债 − 融券负债', x + 14, sy + sh - 12, { size: 8.2, weight: 500, color: withAlpha(P.dim, 0.85), maxWidth: w - 28 });
     }
   }
 
@@ -1638,8 +1655,8 @@ export class GameView {
         fillRound(c, bx, by, bw, bh, 14, active ? P.goldSoft : 'rgba(148,163,184,0.08)', active ? withAlpha(P.gold, 0.65) : P.panelBorder, active ? 1.4 : 1);
         drawIcon(c, t.icon, bx + 27, by + bh / 2, 19, active ? P.gold : P.muted);
         drawText(c, t.label, bx + 44, by + bh / 2 + 0.5, { size: 13.5, weight: 800, color: active ? P.gold : P.text });
-        if (t.id === 'hand' && (s.you.cards.snipe || s.you.cards.short || s.you.cards.shield || s.you.cards.exempt)) {
-          const n = (s.you.cards.snipe || 0) + (s.you.cards.short || 0) + (s.you.cards.shield || 0) + (s.you.cards.exempt || 0);
+    if (t.id === 'hand' && (s.you.cards.snipe || s.you.cards.exempt)) {
+      const n = (s.you.cards.snipe || 0) + (s.you.cards.exempt || 0);
           c.beginPath();
           c.arc(bx + bw - 16, by + 13, 9, 0, Math.PI * 2);
           c.fillStyle = P.danger;

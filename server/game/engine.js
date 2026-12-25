@@ -15,11 +15,18 @@ import {
   BOSS,
   GROUP_NAMES,
   actForRound,
+  MARKET_V2,
+  SHORT_CONFIG,
 } from './config.js';
 import { RNG, hashSeed } from './rng.js';
 import { fallbackBossSpeech } from '../ai.js';
 import { round2, safeText, formatMarkerTime } from './util.js';
 import { closingMethods } from './closing.js';
+import { QUANT_STRATEGIES } from '../market/quantStrategies.js';
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const isSharesQty = (q) => Number.isInteger(q) && q > 0 && q % 100 === 0;
+const baseBookValue = (price, shares) => Math.max(Math.round(MARKET_V2.BASE_BOOK_VALUE * 1.08), round2(price * shares * 0.02));
 
 /** 生成盘前历史 K 线（仅用于图表/走势展示，不参与真实股价结算） */
 function preHistory(companyId, basePrice, count = 6) {
@@ -97,6 +104,23 @@ export class GameEngine {
     return this.clock ? this.clock() : Date.now();
   }
 
+  /** 从归档的权威状态快照重建只读引擎，用于 POV 回放（不重新运行随机/量化/AI） */
+  static fromSnapshot(state) {
+    const e = Object.create(GameEngine.prototype);
+    e.clock = null;
+    e.rng = new RNG(state.seed || 1);
+    e.log = [];
+    e.markers = [];
+    e._pendingEvents = [];
+    e._highlightClock = 0;
+    e._botReplyQueue = [];
+    e._currentDiceLandings = [];
+    e._bossContext = null;
+    e.state = state;
+    e.refreshRankings();
+    return e;
+  }
+
   _uid(prefix = 'id') {
     this.state.seq += 1;
     return `${prefix}_${this.state.seq}`;
@@ -124,6 +148,17 @@ export class GameEngine {
         spark: history.map((k) => k.close),
         high: c.price,
         low: c.price,
+        block: 'cash',
+        baseLiquidity: baseBookValue(c.price, GAME.SHARES),
+        prevPrice: c.price,
+        flowNet: 0,
+        buyVolume: 0,
+        sellVolume: 0,
+        roundBuyVolume: 0,
+        roundSellVolume: 0,
+        tickPrices: [c.price],
+        intraday: [{ t: 0, price: c.price }],
+        lastTradeAt: null,
       };
     });
     const baselineCap = companies.reduce((sum, c) => sum + c.price * c.shares, 0);
@@ -159,7 +194,7 @@ export class GameEngine {
         cash: GAME.START_CASH,
         holdings: {},
         margin: {},
-        cards: { short: 0, shield: 0, exempt: 0, snipe: 0 },
+        cards: { exempt: 0, snipe: 0 },
         shorts: [],
         snipeTargets: [],
         cell: 0,
@@ -176,8 +211,10 @@ export class GameEngine {
         rank: seat + 1,
         prevRank: seat + 1,
         lastRoll: null,
+        shortFeesPaid: 0,
       })),
       companies,
+      funds: this._createQuantFunds(seed),
       ipoQueue,
       swanPool,
       consumedSwanPositions: [],
@@ -230,6 +267,10 @@ export class GameEngine {
         cnpcRound,
         cnpcListedRound: null,
         cnpcDropHighlighted: false,
+        shortAvail: Object.fromEntries(companies.map((c) => [c.id, Math.floor(GAME.SHARES * SHORT_CONFIG.LENDABLE_RATIO)])),
+        quantTick: 0,
+        quantNextAt: null,
+        shortAssetClasses: [0, 0],
       },
       roundLandings: {},
       roundNetBuy: {},
@@ -239,6 +280,465 @@ export class GameEngine {
       final: null,
     };
     return state;
+  }
+
+  // ───────────────────────── v2 市场：量化基金 / 做市 / 融券 ─────────────────────────
+
+  _createQuantFunds(seed) {
+    const funds = [];
+    let idx = 0;
+    for (const band of MARKET_V2.QUANT_CAPITAL_BANDS) {
+      for (let i = 0; i < band.count; i++) {
+        const strat = QUANT_STRATEGIES[idx % QUANT_STRATEGIES.length];
+        const capital = Math.max(band.min, Math.min(band.max, Math.round(this.rng.range(band.min, band.max) / 100) * 100));
+        idx += 1;
+        funds.push({
+          id: `q_${String(idx).padStart(2, '0')}`,
+          strategyId: strat.id,
+          strategyName: strat.name,
+          family: strat.family,
+          capital,
+          initialCash: capital,
+          isFund: true,
+          isHuman: false,
+          isBot: false,
+          cash: capital,
+          holdings: {},
+          shorts: [],
+          memory: {},
+          nav: capital,
+          alive: true,
+          rng: new RNG(hashSeed(`${seed}:quant-fund:${idx}:${strat.id}`)),
+          shortFeesPaid: 0,
+          ordersPlaced: 0,
+        });
+      }
+    }
+    return funds;
+  }
+
+  _impactRate(company, deltaShares) {
+    if (!company || company.delisted || company.special === 'cnpc') return 0;
+    if (!deltaShares) return 0;
+    const liq = company.baseLiquidity || MARKET_V2.BASE_BOOK_VALUE;
+    const notional = deltaShares * company.price;
+    return clamp((notional / liq) * MARKET_V2.IMPACT_K, -MARKET_V2.MAX_IMPACT, MARKET_V2.MAX_IMPACT);
+  }
+
+  _previewImpact(company, deltaShares) {
+    const rate = this._impactRate(company, deltaShares);
+    return { rate, price: Math.max(1, round2(company.price * (1 + rate))) };
+  }
+
+  _pushIntraday(company, price) {
+    if (!company) return;
+    const s = this.state;
+    const t = Math.max(0, Math.round(((s.phase === 'trading' ? this.now() : s.roundStartedAt || this.now()) - (s.phaseStartedAt || s.roundStartedAt || this.now())) / 1000));
+    if (!Array.isArray(company.intraday)) company.intraday = [];
+    const last = company.intraday[company.intraday.length - 1];
+    if (last && last.t === t) last.price = round2(price);
+    else company.intraday.push({ t, price: round2(price) });
+    if (company.intraday.length > 300) company.intraday.splice(0, company.intraday.length - 300);
+  }
+
+  _orderBookFor(company) {
+    const empty = { bids: [], asks: [], bidTotal: 0, askTotal: 0, spread: 0 };
+    if (!company || company.delisted || !company.listed) return empty;
+    const base = company.baseLiquidity || baseBookValue(company.price, company.shares || GAME.SHARES);
+    const tick = Math.max(0.01, Math.round(company.price * 0.0015 * 100) / 100);
+    const fracs = [0.28, 0.22, 0.18, 0.17, 0.15];
+    const bids = [];
+    const asks = [];
+    let bidTotal = 0;
+    let askTotal = 0;
+    for (let i = 0; i < 5; i++) {
+      const bp = Math.max(0.01, round2(company.price - tick * (i + 1)));
+      const ap = round2(company.price + tick * (i + 1));
+      const bq = Math.max(100, Math.floor(((base * fracs[i]) / bp) / 100) * 100);
+      const aq = Math.max(100, Math.floor(((base * fracs[i]) / ap) / 100) * 100);
+      bids.push({ level: i + 1, price: bp, qty: bq, value: round2(bp * bq) });
+      asks.push({ level: i + 1, price: ap, qty: aq, value: round2(ap * aq) });
+      bidTotal += bp * bq;
+      askTotal += ap * aq;
+    }
+    return { bids, asks, bidTotal: round2(bidTotal), askTotal: round2(askTotal), spread: round2(asks[0].price - bids[0].price) };
+  }
+
+  _quantStockList() {
+    const s = this.state;
+    const out = [];
+    for (const c of s.companies) {
+      if (!c.listed || c.delisted) continue;
+      const hist = (c.tickPrices || []).slice(-40);
+      const prices = hist.length ? hist : [c.price];
+      const rets = [];
+      for (let i = 1; i < prices.length; i++) rets.push((prices[i] - prices[i - 1]) / (prices[i - 1] || 1));
+      const mean = rets.length ? rets.reduce((a, b) => a + b, 0) / rets.length : 0;
+      const variance = rets.length ? rets.reduce((a, b) => a + (b - mean) ** 2, 0) / rets.length : 0;
+      const refPrice = c.issuePrice || c.roundStartPrice || c.price;
+      out.push({
+        id: c.id,
+        name: c.name,
+        sector: c.sector,
+        price: round2(c.price),
+        prevPrice: round2(c.prevPrice ?? c.price),
+        roundStartPrice: round2(c.roundStartPrice ?? c.price),
+        refPrice: round2(refPrice),
+        listed: !!c.listed,
+        delisted: !!c.delisted,
+        special: c.special || null,
+        momentum: prices.length >= 6 ? prices[prices.length - 1] / prices[prices.length - 6] - 1 : 0,
+        ret1: rets.length ? rets[rets.length - 1] : 0,
+        retRound: c.roundStartPrice ? c.price / c.roundStartPrice - 1 : 0,
+        volatility: Math.sqrt(variance),
+        netFlow: c.flowNet || 0,
+        buyVolume: c.roundBuyVolume || c.buyVolume || 0,
+        sellVolume: c.roundSellVolume || c.sellVolume || 0,
+        liquidity: c.baseLiquidity || MARKET_V2.BASE_BOOK_VALUE,
+        closes: prices.slice(-20),
+        history: prices.slice(),
+        high: c.high,
+        low: c.low,
+      });
+    }
+    return out;
+  }
+
+  _fundNav(fund) {
+    return round2(this.computeTotalAssets(fund).total);
+  }
+
+  _fundLog(fund, side, company, qty, price, amount, extra = {}) {
+    fund.ordersPlaced = (fund.ordersPlaced || 0) + 1;
+    this._log('quant_trade', {
+      fundId: fund.id,
+      strategyId: fund.strategyId,
+      strategyName: fund.strategyName,
+      side,
+      stockId: company.id,
+      qty,
+      price: round2(price),
+      amount: round2(amount),
+      ...extra,
+    });
+  }
+
+  _quantFundBuy(fund, company, qty) {
+    if (!fund.alive || !company || !company.listed || company.delisted) return { ok: false, error: '不可交易' };
+    if (!isSharesQty(qty)) return { ok: false, error: '数量必须为 100 股整数倍' };
+    const preview = this._previewImpact(company, qty);
+    const cost = round2(preview.price * qty);
+    if (cost > fund.cash + 0.01) return { ok: false, error: '现金不足' };
+    const now = this.now();
+    this._applyImpact(company, qty);
+    const exec = company.price;
+    const amount = round2(exec * qty);
+    if (amount > fund.cash + 0.01) return { ok: false, error: '现金不足' };
+    fund.cash = round2(fund.cash - amount);
+    const h = fund.holdings[company.id] || { shares: 0, cost: 0 };
+    h.shares += qty;
+    h.cost = round2(h.cost + amount);
+    fund.holdings[company.id] = h;
+    this._fundLog(fund, 'buy', company, qty, exec, amount);
+    return { ok: true, price: round2(exec), qty, amount, at: now };
+  }
+
+  _quantFundSell(fund, company, qty) {
+    if (!fund.alive || !company || !company.listed || company.delisted) return { ok: false, error: '不可交易' };
+    if (!isSharesQty(qty)) return { ok: false, error: '数量必须为 100 股整数倍' };
+    const h = fund.holdings[company.id];
+    if (!h || h.shares < qty) return { ok: false, error: '持仓不足' };
+    this._applyImpact(company, -qty);
+    const exec = company.price;
+    const amount = round2(exec * qty);
+    const avg = h.cost / h.shares;
+    h.shares -= qty;
+    h.cost = round2(Math.max(0, h.cost - avg * qty));
+    if (h.shares <= 0) delete fund.holdings[company.id];
+    else fund.holdings[company.id] = h;
+    fund.cash = round2(fund.cash + amount);
+    this._fundLog(fund, 'sell', company, qty, exec, amount);
+    return { ok: true, price: round2(exec), qty, amount };
+  }
+
+  _quantFundShort(fund, company, qty) {
+    if (!fund.alive || !company || !company.listed || company.delisted) return { ok: false, error: '不可交易' };
+    if (!isSharesQty(qty)) return { ok: false, error: '数量必须为 100 股整数倍' };
+    const s = this.state;
+    const avail = s.market.shortAvail?.[company.id] || 0;
+    if (qty > avail) return { ok: false, error: '可借券源不足' };
+    const preview = this._previewImpact(company, -qty);
+    const margin = round2(preview.price * qty * SHORT_CONFIG.INITIAL_MARGIN_RATIO);
+    if (fund.cash < margin) return { ok: false, error: '保证金不足' };
+    try {
+      const res = this._openShort(fund, company, qty, { via: 'fund' });
+      fund.cash = round2(fund.cash);
+      this._fundLog(fund, 'short', company, qty, res.price, res.notional, { margin: res.margin });
+      return { ok: true, ...res };
+    } catch (err) {
+      return { ok: false, error: err?.message || '融券失败' };
+    }
+  }
+
+  _quantFundCover(fund, company, qty) {
+    if (!fund.alive || !company || !company.listed) return { ok: false, error: '不可交易' };
+    const lots = (fund.shorts || []).filter((x) => x.stockId === company.id);
+    const total = lots.reduce((a, x) => a + x.shares, 0);
+    if (!total) return { ok: false, error: '无空头持仓' };
+    const coverQty = qty == null ? total : Math.min(total, qty);
+    if (!isSharesQty(coverQty) || coverQty <= 0) return { ok: false, error: '数量必须为 100 股整数倍' };
+    try {
+      const res = this._coverShort(fund, company, { qty: coverQty, via: 'fund', reason: 'cover' });
+      this._fundLog(fund, 'cover', company, coverQty, res.price, res.cost, { pnl: res.pnl });
+      return { ok: true, ...res };
+    } catch (err) {
+      return { ok: false, error: err?.message || '还券失败' };
+    }
+  }
+
+  _runQuantTick(at) {
+    const s = this.state;
+    s.market.quantTick = (s.market.quantTick || 0) + 1;
+    for (const c of s.companies) {
+      if (!c.listed || c.delisted) continue;
+      if (!Array.isArray(c.tickPrices)) c.tickPrices = [c.price];
+      c.tickPrices.push(c.price);
+      if (c.tickPrices.length > 60) c.tickPrices.splice(0, c.tickPrices.length - 60);
+      this._pushIntraday(c, c.price);
+    }
+    for (const fund of s.funds) {
+      if (!fund.alive) continue;
+      const strat = QUANT_STRATEGIES.find((x) => x.id === fund.strategyId);
+      if (!strat || typeof strat.act !== 'function') continue;
+      const navNow = Math.max(0, this._fundNav(fund));
+      const budget = Math.max(1200, navNow * MARKET_V2.QUANT_TICK_BUDGET_RATIO);
+      let used = 0;
+      let orderCount = 0;
+      const maxOrders = MARKET_V2.QUANT_MAX_ORDERS_PER_TICK;
+      const spend = (notional) => {
+        if (orderCount >= maxOrders) return false;
+        if (used + notional > budget + 1) return false;
+        used += notional;
+        orderCount += 1;
+        return true;
+      };
+      const ctx = {
+        round: s.round,
+        memory: fund.memory,
+        state: { memory: fund.memory },
+        rng: () => fund.rng.next(),
+        stocks: () => this._quantStockList(),
+        portfolio: () => ({
+          cash: round2(fund.cash),
+          nav: this._fundNav(fund),
+          holdings: Object.fromEntries(Object.entries(fund.holdings).map(([k, v]) => [k, v.shares])),
+          shorts: Object.fromEntries([...new Set(fund.shorts.map((x) => x.stockId))].map((sid) => [sid, fund.shorts.filter((x) => x.stockId === sid).reduce((a, x) => a + x.shares, 0)])),
+          round: s.round,
+        }),
+        buy: (stockId, qty) => {
+          const c = this._getStock(stockId);
+          if (!c) return { ok: false, error: '无此股票' };
+          const q = isSharesQty(qty) ? qty : Math.floor(Number(qty) / 100) * 100;
+          if (q < 100) return { ok: false, error: '数量过小' };
+          const notional = c.price * q;
+          if (!spend(notional)) return { ok: false, error: '本tick预算/笔数用尽' };
+          const res = this._quantFundBuy(fund, c, q);
+          if (!res.ok) { used = Math.max(0, used - notional); orderCount = Math.max(0, orderCount - 1); }
+          return res;
+        },
+        sell: (stockId, qty) => {
+          const c = this._getStock(stockId);
+          if (!c) return { ok: false, error: '无此股票' };
+          const q = isSharesQty(qty) ? qty : Math.floor(Number(qty) / 100) * 100;
+          if (q < 100) return { ok: false, error: '数量过小' };
+          const notional = c.price * q;
+          if (!spend(notional)) return { ok: false, error: '本tick预算/笔数用尽' };
+          const res = this._quantFundSell(fund, c, q);
+          if (!res.ok) { used = Math.max(0, used - notional); orderCount = Math.max(0, orderCount - 1); }
+          return res;
+        },
+        short: (stockId, qty) => {
+          const c = this._getStock(stockId);
+          if (!c) return { ok: false, error: '无此股票' };
+          const q = isSharesQty(qty) ? qty : Math.floor(Number(qty) / 100) * 100;
+          if (q < 100) return { ok: false, error: '数量过小' };
+          const notional = c.price * q;
+          if (!spend(notional * SHORT_CONFIG.INITIAL_MARGIN_RATIO)) return { ok: false, error: '本tick预算/笔数用尽' };
+          const res = this._quantFundShort(fund, c, q);
+          if (!res.ok) { used = Math.max(0, used - notional * SHORT_CONFIG.INITIAL_MARGIN_RATIO); orderCount = Math.max(0, orderCount - 1); }
+          return res;
+        },
+        cover: (stockId, qty) => {
+          const c = this._getStock(stockId);
+          if (!c) return { ok: false, error: '无此股票' };
+          const lots = fund.shorts.filter((x) => x.stockId === stockId);
+          const total = lots.reduce((a, x) => a + x.shares, 0);
+          if (!total) return { ok: false, error: '无空头持仓' };
+          const q = qty == null ? total : Math.min(total, isSharesQty(qty) ? qty : Math.floor(Number(qty) / 100) * 100);
+          if (q < 100) return { ok: false, error: '数量过小' };
+          const notional = c.price * q;
+          if (!spend(notional)) return { ok: false, error: '本tick预算/笔数用尽' };
+          const res = this._quantFundCover(fund, c, q);
+          if (!res.ok) { used = Math.max(0, used - notional); orderCount = Math.max(0, orderCount - 1); }
+          return res;
+        },
+      };
+      try {
+        strat.act(ctx);
+      } catch (err) {
+        this._log('quant_error', { fundId: fund.id, strategyId: fund.strategyId, error: String(err?.message || err), tick: s.market.quantTick });
+      }
+      fund.nav = round2(this._fundNav(fund));
+      if (fund.nav <= 0) fund.alive = false;
+    }
+    this._checkShortRiskAll();
+    if (s.market.quantTick % 5 === 0) this.refreshRankings();
+    return true;
+  }
+
+  _shortLots(holder, stockId = null) {
+    return (holder.shorts || []).filter((x) => !stockId || x.stockId === stockId);
+  }
+
+  _openShort(holder, company, qty, { via = 'player' } = {}) {
+    if (!company || !company.listed || company.delisted) throw new GameError('该公司不存在或已退市，无法融券');
+    if (!isSharesQty(qty)) throw new GameError('交易数量必须为 100 股的整数倍');
+    const s = this.state;
+    const avail = s.market.shortAvail?.[company.id] || 0;
+    if (qty > avail) throw new GameError(`可借券源不足，当前可借 ${avail.toLocaleString()} 股`);
+    const preview = this._previewImpact(company, -qty);
+    const notional = round2(preview.price * qty);
+    const margin = round2(notional * SHORT_CONFIG.INITIAL_MARGIN_RATIO);
+    if (holder.cash < margin) throw new GameError(`融券保证金不足：需 ¥${margin.toLocaleString()}，可用现金 ¥${Math.floor(holder.cash).toLocaleString()}`);
+    this._applyImpact(company, -qty);
+    const entry = company.price;
+    const realNotional = round2(entry * qty);
+    const realMargin = round2(realNotional * SHORT_CONFIG.INITIAL_MARGIN_RATIO);
+    if (holder.cash < realMargin) throw new GameError('保证金不足');
+    holder.cash = round2(holder.cash - realMargin);
+    s.market.shortAvail[company.id] = avail - qty;
+    const lot = {
+      id: this._uid('sh'),
+      stockId: company.id,
+      shares: qty,
+      entry: round2(entry),
+      notional: realNotional,
+      margin: realMargin,
+      collateral: round2(realNotional + realMargin),
+      openedAt: this.now(),
+      openRound: s.round,
+    };
+    if (!Array.isArray(holder.shorts)) holder.shorts = [];
+    holder.shorts.push(lot);
+    return { price: round2(entry), qty, notional: realNotional, margin: realMargin, collateral: lot.collateral, lotId: lot.id };
+  }
+
+  _coverShort(holder, company, { qty = null, forced = false, reason = 'cover', via = 'player', noImpact = false } = {}) {
+    if (!company || !company.listed) throw new GameError('该公司不存在，无法还券');
+    const s = this.state;
+    const lots = this._shortLots(holder, company.id);
+    const total = lots.reduce((a, x) => a + x.shares, 0);
+    if (!total) throw new GameError('没有该股票的融券空头持仓');
+    const q = qty == null ? total : Number(qty);
+    if (!isSharesQty(q) || q <= 0) throw new GameError('还券数量必须为 100 股的整数倍');
+    if (q > total) throw new GameError(`还券数量超过空头持仓（${total} 股）`);
+    if (!noImpact) this._applyImpact(company, q);
+    const exec = company.price;
+    let remaining = q;
+    let cost = 0;
+    let released = 0;
+    for (const lot of [...lots]) {
+      if (remaining <= 0) break;
+      const take = Math.min(remaining, lot.shares);
+      const cst = round2(exec * take);
+      const rel = take === lot.shares ? lot.collateral : round2(lot.collateral * (take / lot.shares));
+      holder.cash = round2(holder.cash + rel - cst);
+      lot.collateral = round2(lot.collateral - rel);
+      lot.shares -= take;
+      cost = round2(cost + cst);
+      released = round2(released + rel);
+      remaining -= take;
+      if (lot.shares <= 0) holder.shorts = holder.shorts.filter((x) => x.id !== lot.id);
+      else { lot.notional = round2(lot.notional * (lot.shares / (lot.shares + take))); }
+    }
+    const poolCap = Math.floor((company.shares || GAME.SHARES) * SHORT_CONFIG.LENDABLE_RATIO);
+    s.market.shortAvail[company.id] = Math.min(poolCap, (s.market.shortAvail[company.id] || 0) + q);
+    if (forced) {
+      this._log('short_forced', { holderId: holder.id, stockId: company.id, qty: q, price: round2(exec), reason, round: s.round, isFund: !!holder.isFund });
+    } else {
+      this._log('short_cover', { holderId: holder.id, stockId: company.id, qty: q, price: round2(exec), cost, released, via, round: s.round, isFund: !!holder.isFund });
+    }
+    return { price: round2(exec), qty: q, cost, released, pnl: round2(released - cost), forced, reason };
+  }
+
+  _checkShortRiskAll() {
+    const s = this.state;
+    for (const holder of [...s.players, ...(s.funds || [])]) {
+      if (!holder.shorts || !holder.shorts.length) continue;
+      const ids = [...new Set(holder.shorts.map((x) => x.stockId))];
+      for (const sid of ids) {
+        const c = this._getStock(sid);
+        if (!c || !c.listed) continue;
+        const lots = this._shortLots(holder, sid);
+        const shares = lots.reduce((a, x) => a + x.shares, 0);
+        const collateral = lots.reduce((a, x) => a + x.collateral, 0);
+        const liability = shares * c.price;
+        if (liability <= 0) continue;
+        if (collateral / liability < SHORT_CONFIG.MAINTENANCE_RATIO) {
+          try {
+            const res = this._coverShort(holder, c, { forced: true, reason: 'margin_call', via: holder.isFund ? 'fund' : 'player' });
+            if (holder.isHuman) this._notice(holder.id, `【融券强平】${c.name} 维持担保比例跌破 ${SHORT_CONFIG.MAINTENANCE_RATIO * 100}%，已按市价买券还券 ${res.qty} 股`, 'danger');
+            if (holder.isHuman) this._sys(`【融券强平】${holder.name} 的【${c.name}】空头触发强平，买券还券 ${res.qty} 股`, { kind: 'system', tone: 'danger', ticker: true, icon: 'short' });
+          } catch (err) {
+            this._log('short_force_error', { holderId: holder.id, stockId: sid, error: String(err?.message || err) });
+          }
+        }
+      }
+    }
+  }
+
+  _accrueShortBorrowFees(report = null) {
+    const s = this.state;
+    const entries = [];
+    for (const holder of [...s.players, ...(s.funds || [])]) {
+      if (!holder.shorts || !holder.shorts.length) continue;
+      let totalFee = 0;
+      for (const lot of holder.shorts) {
+        const c = this._getStock(lot.stockId);
+        const price = c && !c.delisted ? c.price : 0;
+        const fee = round2(lot.shares * price * SHORT_CONFIG.BORROW_FEE_RATE_PER_ROUND);
+        if (!fee) continue;
+        holder.cash = round2(holder.cash - fee);
+        holder.shortFeesPaid = round2((holder.shortFeesPaid || 0) + fee);
+        totalFee = round2(totalFee + fee);
+        entries.push({ holderId: holder.id, stockId: lot.stockId, fee, isFund: !!holder.isFund });
+        if (holder.isHuman) this._notice(holder.id, `【融券费用】${c?.name || lot.stockId} 空头 ${lot.shares} 股，本轮借券费 ¥${fee.toLocaleString()}`, 'expense');
+      }
+      if (holder.isFund) holder.nav = round2(this._fundNav(holder));
+      else if (totalFee > 0) this._log('short_borrow_fee', { playerId: holder.id, fee: totalFee, round: s.round });
+    }
+    if (report) report.shortBorrowFees = entries;
+    return entries;
+  }
+
+  _forceCloseAllShorts(holder, reason = 'final', { noImpact = true } = {}) {
+    const out = [];
+    if (!holder.shorts || !holder.shorts.length) return out;
+    const s = this.state;
+    for (const sid of [...new Set(holder.shorts.map((x) => x.stockId))]) {
+      const c = this._getStock(sid);
+      if (!c) continue;
+      try {
+        const res = this._coverShort(holder, c, { forced: true, reason, noImpact });
+        out.push({ stockId: sid, ...res });
+        if (holder.isHuman) {
+          this._notice(holder.id, `【${reason === 'final' ? '终局' : reason === 'bubble' ? '强平' : '强平'}还券】${c.name} ${res.qty} 股已按 ¥${res.price.toFixed(2)} 买券还券`, 'trade');
+        }
+      } catch (err) {
+        this._log('short_force_error', { holderId: holder.id, stockId: sid, error: String(err?.message || err), reason });
+      }
+    }
+    return out;
   }
 
   // ───────────────────────── 基础工具 ─────────────────────────
@@ -432,16 +932,31 @@ export class GameEngine {
 
   _applyPrice(company, multiplier) {
     if (!company || company.delisted) return company?.price || 0;
+    const prev = company.price;
     const next = Math.max(1, round2(company.price * multiplier));
     company.price = next;
+    company.prevPrice = prev;
     company.high = Math.max(company.high ?? next, next);
     company.low = Math.min(company.low ?? next, next);
+    this._pushIntraday(company, next);
     return next;
   }
 
   _applyImpact(company, deltaShares) {
-    if (!company || company.delisted || company.special === 'cnpc') return company?.price || 0;
-    const rate = (deltaShares / 1000) * 0.012;
+    if (!company || company.delisted) return company?.price || 0;
+    const d = Number(deltaShares) || 0;
+    if (d) {
+      if (d > 0) {
+        company.buyVolume = (company.buyVolume || 0) + d;
+        company.roundBuyVolume = (company.roundBuyVolume || 0) + d;
+      } else {
+        company.sellVolume = (company.sellVolume || 0) + -d;
+        company.roundSellVolume = (company.roundSellVolume || 0) + -d;
+      }
+      company.flowNet = (company.flowNet || 0) + d;
+      company.lastTradeAt = this.now();
+    }
+    const { rate } = this._previewImpact(company, d);
     if (!rate) return company.price;
     return this._applyPrice(company, 1 + rate);
   }
@@ -465,7 +980,7 @@ export class GameEngine {
     }
     let marginValue = 0;
     let marginDebt = 0;
-    for (const [sid, m] of Object.entries(player.margin)) {
+    for (const [sid, m] of Object.entries(player.margin || {})) {
       if (!m || !m.shares) continue;
       const c = this._getStock(sid);
       if (c && c.listed && !c.delisted) marginValue += m.shares * c.price;
@@ -473,13 +988,28 @@ export class GameEngine {
     }
     const gangEquity = this.computeGangEquity(player);
     const cash = player.cash;
+    let shortCollateral = 0;
+    let shortLiability = 0;
+    for (const lot of player.shorts || []) {
+      if (!lot || !lot.shares) continue;
+      shortCollateral += lot.collateral || 0;
+      const c = this._getStock(lot.stockId);
+      const px = c && c.listed && !c.delisted ? c.price : 0;
+      shortLiability += lot.shares * px;
+    }
+    shortCollateral = round2(shortCollateral);
+    shortLiability = round2(shortLiability);
+    const shortEquity = round2(shortCollateral - shortLiability);
     return {
       cash,
       stocks,
       marginValue,
       marginDebt,
       gangEquity,
-      total: cash + stocks + marginValue - marginDebt + gangEquity,
+      shortCollateral,
+      shortLiability,
+      shortEquity,
+      total: cash + stocks + marginValue - marginDebt + gangEquity + shortEquity,
     };
   }
 
@@ -533,6 +1063,7 @@ export class GameEngine {
 
   _publicCompany(c) {
     const changePct = c.roundStartPrice > 0 ? ((c.price - c.roundStartPrice) / c.roundStartPrice) * 100 : 0;
+    const ob = this._orderBookFor(c);
     return {
       id: c.id,
       name: c.name,
@@ -549,6 +1080,13 @@ export class GameEngine {
       roundStartPrice: round2(c.roundStartPrice),
       changePct: round2(changePct),
       kline: c.kline || [],
+      intraday: c.intraday || [],
+      orderBook: ob,
+      buyVolume: c.roundBuyVolume || 0,
+      sellVolume: c.roundSellVolume || 0,
+      netFlow: c.flowNet || 0,
+      baseLiquidity: c.baseLiquidity || 0,
+      lastTradeAt: c.lastTradeAt || null,
       boardPos: c.boardPos ?? null,
       landings: this.state.roundLandings?.[c.id] || 0,
     };
@@ -726,9 +1264,18 @@ export class GameEngine {
         margins,
         cards: { ...me.cards },
         shorts: me.shorts.map((sh) => ({
-          ...sh,
+          id: sh.id,
+          stockId: sh.stockId,
+          shares: sh.shares,
+          entry: round2(sh.entry),
+          collateral: round2(sh.collateral),
+          margin: round2(sh.margin || 0),
+          openRound: sh.openRound,
           name: this._getStock(sh.stockId)?.name,
           price: round2(this._getStock(sh.stockId)?.price || 0),
+          liability: round2(sh.shares * (this._getStock(sh.stockId)?.price || 0)),
+          equity: round2(sh.collateral - sh.shares * (this._getStock(sh.stockId)?.price || 0)),
+          marginRatio: sh.shares ? round2(sh.collateral / (sh.shares * (this._getStock(sh.stockId)?.price || 1))) : 0,
         })),
         snipeTargets: me.snipeTargets.map((t) => ({ ...t, targetName: this._playerName(t.targetId) })),
         isInsider: me.isInsider,
@@ -753,6 +1300,9 @@ export class GameEngine {
           marginValue: round2(myTotal.marginValue),
           marginDebt: round2(myTotal.marginDebt),
           gangEquity: round2(myTotal.gangEquity),
+          shortCollateral: round2(myTotal.shortCollateral),
+          shortLiability: round2(myTotal.shortLiability),
+          shortEquity: round2(myTotal.shortEquity),
           total: round2(myTotal.total),
         },
         decisions: myDecisions,
@@ -811,7 +1361,13 @@ export class GameEngine {
       c.roundStartPrice = c.price;
       c.high = c.price;
       c.low = c.price;
+      c.roundBuyVolume = 0;
+      c.roundSellVolume = 0;
+      c.flowNet = 0;
+      c.intraday = [{ t: 0, price: c.price }];
+      c.tickPrices = [c.price];
     }
+    s.market.quantNextAt = null;
 
     const act = actForRound(round);
     this._sys(`第 ${String(round).padStart(2, '0')} 轮开盘 · ${act.name}`, { kind: 'system', tone: 'gold', ticker: true, icon: 'bell' });
@@ -850,7 +1406,7 @@ export class GameEngine {
         sector: CNPC.sector,
         price: CNPC.firstDayPrice,
         issuePrice: CNPC.issuePrice,
-        shares: CNPC.shares,
+        shares: GAME.SHARES,
         boardPos: null,
         listed: true,
         ipoRound: round,
@@ -862,8 +1418,20 @@ export class GameEngine {
         spark: [...history.map((k) => k.close), CNPC.firstDayPrice],
         high: CNPC.firstDayPrice,
         low: CNPC.firstDayPrice,
+        block: 'cash',
+        baseLiquidity: baseBookValue(CNPC.firstDayPrice, GAME.SHARES),
+        prevPrice: CNPC.firstDayPrice,
+        flowNet: 0,
+        buyVolume: 0,
+        sellVolume: 0,
+        roundBuyVolume: 0,
+        roundSellVolume: 0,
+        tickPrices: [CNPC.firstDayPrice],
+        intraday: [{ t: 0, price: CNPC.firstDayPrice }],
+        lastTradeAt: null,
       };
       s.companies.push(company);
+      s.market.shortAvail[company.id] = Math.floor(GAME.SHARES * SHORT_CONFIG.LENDABLE_RATIO);
       s.market.cnpcListedRound = round;
       this._sys(CNPC.buffettNews, { kind: 'news', tone: 'danger', ticker: true, icon: 'bell' });
       this._sys(CNPC.listNews, { kind: 'news', tone: 'gold', ticker: true, icon: 'ipo' });
@@ -911,8 +1479,20 @@ export class GameEngine {
       spark: history.map((k) => k.close),
       high: def.price,
       low: def.price,
+      block: 'cash',
+      baseLiquidity: baseBookValue(def.price, GAME.SHARES),
+      prevPrice: def.price,
+      flowNet: 0,
+      buyVolume: 0,
+      sellVolume: 0,
+      roundBuyVolume: 0,
+      roundSellVolume: 0,
+      tickPrices: [def.price],
+      intraday: [{ t: 0, price: def.price }],
+      lastTradeAt: null,
     };
     s.companies.push(company);
+    s.market.shortAvail[company.id] = Math.floor(GAME.SHARES * SHORT_CONFIG.LENDABLE_RATIO);
     this._sys(`新股上市：${company.name}（${SECTORS[company.sector]?.label || ''}）发行价 ¥${def.price.toFixed(2)}，首日开放打新与炒作`, {
       kind: 'news',
       tone: 'gold',
@@ -1255,6 +1835,11 @@ export class GameEngine {
     s.phase = 'trading';
     s.phaseStartedAt = now;
     s.autoRollAt = null;
+    for (const c of s.companies) {
+      c.intraday = [{ t: 0, price: c.price }];
+      c.tickPrices = [c.price];
+    }
+    s.market.quantNextAt = now;
     this._startMarketOps();
     this._log('rolling_resolved', { round: s.round, rolls, moves });
     this.refreshRankings();
@@ -1425,35 +2010,6 @@ export class GameEngine {
         return;
       }
       s.consumedSwanPositions.push(pos);
-      if (player.cards.shield > 0) {
-        player.cards.shield -= 1;
-        const drawn = s.swanPool.shift();
-        const evName = drawn ? BLACK_SWAN_BY_ID[drawn]?.name : '未触发事件';
-        this._recordLanding(player, '未知异动 · 免死金牌', `${player.name} 使用【免死金牌】，硬生生挡下了本次异动`, 'shield');
-        this._addMarker('swan', `异动被免死 · ${evName}`, {
-          durationMs: 2400,
-          detail: `${player.name} 踩中未知异动格，消耗免死金牌，抵消本次异动（${evName}）`,
-        });
-        this._sys(`【未知异动】${player.name} 踩中未知异动格，但【免死金牌】发动，异象被硬生生挡了回去！`, {
-          kind: 'news',
-          tone: 'cyan',
-          ticker: true,
-          icon: 'shield',
-        });
-        this._notice(player.id, '【免死金牌】生效：本次异动被完全抵消', 'shield');
-        this._highlight({
-          kind: 'swan-immune',
-          tone: 'cyan',
-          icon: 'shield',
-          kicker: '未知异动 · 免死金牌',
-          title: '免死金牌挡下异动',
-          subtitle: `${player.name} 消耗 1 张免死金牌`,
-          lines: [`被抵消的事件：${evName}`, '全场其他玩家不受本次事件影响'],
-          durationMs: 2400,
-        });
-        this._log('black_swan_immune', { playerId: player.id, pos, eventId: drawn || null });
-        return;
-      }
       const evtId = s.swanPool.shift();
       if (!evtId) {
         this._recordLanding(player, '异动遗迹', '异动事件池已空，风平浪静', 'muted');
@@ -1618,18 +2174,17 @@ export class GameEngine {
         target.high = Math.max(target.high ?? target.price, target.price);
         lines.push(`全场市值最低的垃圾股【${target.name}】单轮暴涨 +150%（¥${old.toFixed(2)} → ¥${target.price.toFixed(2)}）`);
         for (const p of s.players) {
-          const hit = p.shorts.filter((sh) => sh.stockId === target.id);
+          if (!p.shorts.some((sh) => sh.stockId === target.id)) continue;
+          const cov = this._forceCloseAllShorts(p, 'squeeze', { noImpact: true });
+          const hit = cov.filter((x) => x.stockId === target.id);
           if (!hit.length) continue;
-          p.shorts = p.shorts.filter((sh) => sh.stockId !== target.id);
-          let pnlSum = 0;
-          for (const sh of hit) {
-            const pnl = (sh.entry - target.price) * sh.shares;
-            pnlSum += pnl;
-            p.cash += pnl;
-            shortLosses.push({ playerId: p.id, pnl: round2(pnl) });
-          }
+          const pnlSum = hit.reduce((a, x) => a + (x.pnl || 0), 0);
+          shortLosses.push({ playerId: p.id, pnl: round2(pnlSum) });
           this._notice(p.id, `【散户逼空】你做空【${target.name}】爆仓，亏损 ¥${Math.abs(pnlSum).toLocaleString()}`, 'danger');
           this._log('short_squeeze', { playerId: p.id, stockId: target.id, pnl: pnlSum, count: hit.length });
+        }
+        for (const fund of s.funds) {
+          if (fund.shorts.some((sh) => sh.stockId === target.id)) this._forceCloseAllShorts(fund, 'squeeze', { noImpact: true });
         }
         lines.push(shortLosses.length ? `${shortLosses.length} 名空头爆仓，合计赔付 ¥${Math.abs(shortLosses.reduce((x, y) => x + y.pnl, 0)).toLocaleString()}` : '本轮无人做空该股，空头逃过一劫');
         detail = `${target.name} +150%；${shortLosses.length} 名空头爆仓`;
@@ -1886,29 +2441,34 @@ export class GameEngine {
     const c = this._getStock(stockId);
     const qty = Number(payload.qty);
     if (!c || !c.listed || c.delisted) throw new GameError('该公司不存在或已退市，无法交易');
-    if (!['buy', 'sell', 'margin'].includes(side)) throw new GameError('未知交易方向');
-    if (!Number.isInteger(qty) || qty <= 0 || qty % 100 !== 0) throw new GameError('交易数量必须为 100 股的整数倍');
-    if (qty > 20000) throw new GameError('单笔交易数量过大');
+    if (!['buy', 'sell', 'margin', 'short', 'cover'].includes(side)) throw new GameError('未知交易方向');
 
     if (side === 'buy') {
+      if (!isSharesQty(qty)) throw new GameError('交易数量必须为 100 股的整数倍');
+      if (qty > MARKET_V2.MAX_ORDER_SHARES) throw new GameError('单笔交易数量过大');
+      const preview = this._previewImpact(c, qty);
+      const estCost = round2(preview.price * qty);
+      if (p.cash < estCost) throw new GameError(`现金不足：需要 ¥${estCost.toLocaleString()}（含冲击滑点），当前现金 ¥${Math.floor(p.cash).toLocaleString()}`);
+      this._applyImpact(c, qty);
       const tradePrice = c.price;
       const cost = round2(tradePrice * qty);
       if (p.cash < cost) throw new GameError(`现金不足：需要 ¥${cost.toLocaleString()}，当前现金 ¥${Math.floor(p.cash).toLocaleString()}`);
-      p.cash -= cost;
+      p.cash = round2(p.cash - cost);
       const h = p.holdings[c.id] || { shares: 0, cost: 0 };
       h.shares += qty;
-      h.cost += cost;
+      h.cost = round2(h.cost + cost);
       p.holdings[c.id] = h;
-      this._applyImpact(c, qty);
       p.roundNetBuy[c.id] = (p.roundNetBuy[c.id] || 0) + qty;
       this._log('trade', { playerId: p.id, side: 'buy', stockId: c.id, qty, price: tradePrice, amount: cost, cashAfter: p.cash });
       this._ticker(`【交易动态】${p.name} 买入【${c.name}】${qty} 股，成交价 ¥${tradePrice.toFixed(2)}`, p.isHuman || qty >= 500 ? 'info' : 'muted');
       this._notice(p.id, `买入【${c.name}】${qty} 股，成交 ¥${cost.toLocaleString()}`, 'trade');
       this.refreshRankings();
-      return { side, stockId: c.id, qty, price: round2(c.price), amount: cost };
+      return { side, stockId: c.id, qty, price: round2(tradePrice), amount: cost };
     }
 
     if (side === 'sell') {
+      if (!isSharesQty(qty)) throw new GameError('交易数量必须为 100 股的整数倍');
+      if (qty > MARKET_V2.MAX_ORDER_SHARES) throw new GameError('单笔交易数量过大');
       if (s.market.noSellRound === s.round) throw new GameError('全盘熔断中：本轮禁止卖出股票');
       if (s.market.lockedRound === s.round && s.market.lockedSellIds.includes(c.id)) throw new GameError('该股处于跌停锁死状态：当轮禁止卖出');
       const h = p.holdings[c.id];
@@ -1916,42 +2476,71 @@ export class GameEngine {
       if (p.id === c.ownerId && h.shares - qty < GAME.CONTROL_SHARES) {
         throw new GameError('控股股东至少需保留 1,000 股（10%）以维持控股权');
       }
+      this._applyImpact(c, -qty);
       const tradePrice = c.price;
       const proceeds = round2(tradePrice * qty);
       const avg = h.cost / h.shares;
       h.shares -= qty;
       h.cost = round2(Math.max(0, h.cost - avg * qty));
       if (h.shares <= 0) delete p.holdings[c.id];
-      p.cash += proceeds;
-      this._applyImpact(c, -qty);
+      p.cash = round2(p.cash + proceeds);
       p.roundNetBuy[c.id] = (p.roundNetBuy[c.id] || 0) - qty;
       this._log('trade', { playerId: p.id, side: 'sell', stockId: c.id, qty, price: tradePrice, amount: proceeds, cashAfter: p.cash });
       this._ticker(`【交易动态】${p.name} 卖出【${c.name}】${qty} 股，成交价 ¥${tradePrice.toFixed(2)}`, p.isHuman || qty >= 500 ? 'info' : 'muted');
       this._notice(p.id, `卖出【${c.name}】${qty} 股，回款 ¥${proceeds.toLocaleString()}`, 'trade');
       this.refreshRankings();
-      return { side, stockId: c.id, qty, price: round2(c.price), amount: proceeds };
+      return { side, stockId: c.id, qty, price: round2(tradePrice), amount: proceeds };
     }
 
     if (side === 'margin') {
+      if (!isSharesQty(qty)) throw new GameError('交易数量必须为 100 股的整数倍');
+      if (qty > MARKET_V2.MAX_ORDER_SHARES) throw new GameError('单笔交易数量过大');
+      const preview = this._previewImpact(c, qty);
+      const estPositionValue = round2(preview.price * qty);
+      const estOwnCash = round2(estPositionValue / 2);
+      if (p.cash < estOwnCash) throw new GameError(`现金不足：2× 融资买入需自有资金 ¥${estOwnCash.toLocaleString()}`);
+      this._applyImpact(c, qty);
       const tradePrice = c.price;
       const positionValue = round2(tradePrice * qty);
       const ownCash = round2(positionValue / 2);
       const loan = round2(positionValue - ownCash);
-      if (p.cash < ownCash) throw new GameError(`现金不足：2× 融资买入需自有资金 ¥${ownCash.toLocaleString()}`);
-      p.cash -= ownCash;
+      p.cash = round2(p.cash - ownCash);
       const m = p.margin[c.id] || { shares: 0, entry: 0, loan: 0 };
       const totalShares = m.shares + qty;
       m.entry = (m.entry * m.shares + tradePrice * qty) / totalShares;
       m.shares = totalShares;
       m.loan = round2(m.loan + loan);
       p.margin[c.id] = m;
-      this._applyImpact(c, qty);
       p.roundNetBuy[c.id] = (p.roundNetBuy[c.id] || 0) + qty;
       this._log('trade', { playerId: p.id, side: 'margin', stockId: c.id, qty, price: tradePrice, ownCash, loan, cashAfter: p.cash });
       this._ticker(`【杠杆动态】${p.name} 2× 融资买入【${c.name}】${qty} 股，成交价 ¥${tradePrice.toFixed(2)}`, p.isHuman || qty >= 500 ? 'warning' : 'muted');
       this._notice(p.id, `2× 融资买入【${c.name}】${qty} 股：占用现金 ¥${ownCash.toLocaleString()}，融资 ¥${loan.toLocaleString()}；股价跌破 ¥${(m.entry * 0.8).toFixed(2)} 将强制平仓`, 'trade');
       this.refreshRankings();
-      return { side, stockId: c.id, qty, price: round2(c.price), ownCash, loan };
+      return { side, stockId: c.id, qty, price: round2(tradePrice), ownCash, loan };
+    }
+
+    if (side === 'short') {
+      if (!isSharesQty(qty)) throw new GameError('融券卖出数量必须为 100 股的整数倍');
+      if (qty > MARKET_V2.MAX_ORDER_SHARES) throw new GameError('单笔交易数量过大');
+      if (s.market.noSellRound === s.round) throw new GameError('全盘熔断中：本轮禁止融券卖出');
+      if (s.market.lockedRound === s.round && s.market.lockedSellIds.includes(c.id)) throw new GameError('该股处于跌停锁死状态：当轮禁止融券卖出');
+      const res = this._openShort(p, c, qty, { via: 'player' });
+      this._ticker(`【融券动态】${p.name} 融券卖出【${c.name}】${qty} 股，成交价 ¥${res.price.toFixed(2)}`, 'warning');
+      this._notice(p.id, `融券卖出【${c.name}】${qty} 股，成交 ¥${res.notional.toLocaleString()}；占用保证金 ¥${res.margin.toLocaleString()}，维持担保比例 ${SHORT_CONFIG.MAINTENANCE_RATIO * 100}% 以下将强平`, 'trade');
+      this.refreshRankings();
+      return { side: 'short', stockId: c.id, qty, price: res.price, amount: res.notional, margin: res.margin, collateral: res.collateral };
+    }
+
+    if (side === 'cover') {
+      const lots = this._shortLots(p, c.id);
+      const total = lots.reduce((a, x) => a + x.shares, 0);
+      if (!total) throw new GameError(`你没有【${c.name}】的融券空头持仓`);
+      const q = payload.qty == null ? total : Number(payload.qty);
+      const res = this._coverShort(p, c, { qty: q, via: 'player', reason: 'cover' });
+      this._notice(p.id, `买券还券【${c.name}】${res.qty} 股 @ ¥${res.price.toFixed(2)}，成交 ¥${res.cost.toLocaleString()}，释放担保 ¥${res.released.toLocaleString()}`, 'trade');
+      this._ticker(`【融券动态】${p.name} 买券还券【${c.name}】${res.qty} 股，成交价 ¥${res.price.toFixed(2)}`, 'info');
+      this.refreshRankings();
+      return { side: 'cover', stockId: c.id, qty: res.qty, price: res.price, amount: res.cost, pnl: res.pnl };
     }
     throw new GameError('未知交易方向');
   }
@@ -1963,37 +2552,9 @@ export class GameEngine {
     const p = this._getPlayer(playerId);
     if (!p) throw new GameError('玩家不存在');
     const cardId = payload.card;
-    if (cardId === 'shield' || cardId === 'exempt') throw new GameError('这张卡牌会在触发时自动生效，无需手动使用');
+    if (cardId === 'exempt') throw new GameError('这张卡牌会在触发时自动生效，无需手动使用');
     if (!CARDS[cardId]) throw new GameError('未知卡牌');
     if ((p.cards[cardId] || 0) <= 0) throw new GameError(`你没有【${CARDS[cardId].name}】`);
-
-    if (cardId === 'short') {
-      const c = this._getStock(payload.stockId);
-      if (!c || !c.listed || c.delisted) throw new GameError('请选择一家未退市的上市公司做空');
-      const entry = c.price;
-      p.cards.short -= 1;
-      if (c.special !== 'cnpc') this._applyPrice(c, 0.94);
-      const settleRound = s.round >= GAME.TOTAL_ROUNDS ? GAME.TOTAL_ROUNDS : s.round + 1;
-      p.shorts.push({
-        id: this._uid('short'),
-        stockId: c.id,
-        shares: 500,
-        entry: round2(entry),
-        openRound: s.round,
-        settleRound,
-        createdAt: this.now(),
-      });
-    this._notice(p.id, `做空【${c.name}】500 股 @ ¥${entry.toFixed(2)}${c.special === 'cnpc' ? '（中石油不受普通做空打压冲击）' : '，并立刻打压股价 -6%'}；第 ${settleRound} 轮收盘结算`, 'card');
-      this._sys(`【匿名做空】有人对【${c.name}】下了 500 股空单${c.special === 'cnpc' ? '' : '，盘面瞬间跳水 6%'}，下一轮结算见分晓`, {
-        kind: 'market',
-        tone: 'warning',
-        ticker: true,
-        icon: 'short',
-      });
-      this._log('card_short', { playerId: p.id, stockId: c.id, entry, settleRound });
-      this.refreshRankings();
-      return { cardId: 'short', stockId: c.id, entry, settleRound };
-    }
 
     if (cardId === 'snipe') {
       this.refreshRankings();
@@ -2655,6 +3216,16 @@ export class GameEngine {
           const res = this._botGroupReply(g, q.reason);
           if (res) changed = true;
         }
+      }
+    }
+    // v2：交易期内的连续量化/做市 tick（每 1 秒一次）
+    if (this.state.status === 'playing' && this.state.phase === 'trading' && this.state.market.quantNextAt != null) {
+      let guard = 0;
+      while (this.state.market.quantNextAt <= now && guard < 600) {
+        this._runQuantTick(this.state.market.quantNextAt);
+        this.state.market.quantNextAt += MARKET_V2.QUANT_TICK_MS;
+        changed = true;
+        guard += 1;
       }
     }
     if (changed) this.refreshRankings();

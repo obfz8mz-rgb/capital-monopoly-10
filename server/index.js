@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Server as SocketIOServer } from 'socket.io';
 import { Room } from './room.js';
-import { llmConfigured } from './ai.js';
+import { llmConfigured, llmInfo } from './ai.js';
 import { getLatestArchiveSummary, archiveFilePath, ARCHIVE_ROOT } from './archive.js';
+import { getReplayManifest, buildReplayPov } from './replay.js';
 import { AVATAR_LIMITS, ensureAvatarDir, saveAvatarDataUrl, resolveAvatarFile } from './avatar.js';
 import { GAME } from './game/config.js';
 
@@ -143,6 +144,7 @@ export function createGameServer(options = {}) {
       now: new Date().toISOString(),
       rooms: manager.rooms.size,
       llmConfigured: llmConfigured(),
+      llm: llmInfo(),
     });
   });
 
@@ -151,12 +153,18 @@ export function createGameServer(options = {}) {
       primaryUrl: process.env.PUBLIC_URL || '',
       backupUrl: process.env.BACKUP_PUBLIC_URL || '',
       llmConfigured: llmConfigured(),
+      llm: llmInfo(),
       features: {
         recording: false,
         failover: false,
         mapThemeSwitch: true,
         avatarUpload: true,
         customProfile: true,
+        quantFunds: 30,
+        shortSelling: true,
+        netAssetRanking: true,
+        tradingMs: 240000,
+        replay: true,
       },
       // 玩家头像与姓名接口（预留统一结构）：开场由用户自助上传 / 填写
       profile: {
@@ -241,6 +249,24 @@ export function createGameServer(options = {}) {
     };
     res.download(p, names[file] || file);
   });
+
+  // POV 回放：manifest 只返回玩家列表；pov 接口按指定玩家重建每帧 view，并校验实时 hash
+  app.get('/api/replay/:room/:game/manifest', (req, res) => {
+    const manifest = getReplayManifest(req.params.room, req.params.game);
+    if (!manifest) return res.status(404).json({ ok: false, error: '回放尚未生成（对局结束后归档）' });
+    res.json({ ok: true, manifest });
+  });
+  app.get('/api/replay/:room/:game/pov/:playerId', (req, res) => {
+    try {
+      const data = buildReplayPov(req.params.room, req.params.game, req.params.playerId);
+      if (!data) return res.status(404).json({ ok: false, error: '回放不存在' });
+      if (data.error) return res.status(404).json({ ok: false, error: data.error });
+      res.json({ ok: true, ...data });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err?.message || err) });
+    }
+  });
+  app.get('/replay', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'replay.html')));
 
   app.use('/shared', express.static(SHARED_DIR, { maxAge: '1h' }));
   app.use(express.static(PUBLIC_DIR, { extensions: ['html'], maxAge: '1h' }));
@@ -460,6 +486,15 @@ export function createGameServer(options = {}) {
       }
     });
 
+    // 客户端 UI 遥测（回放用；不影响对局逻辑，失败静默）
+    socket.on('client:ui', (payload = {}) => {
+      try {
+        const room = currentRoom(socket);
+        const player = currentPlayer(room, socket);
+        if (room && player) room.recordClientUi(player.id, payload || {});
+      } catch { /* ignore */ }
+    });
+
     socket.on(
       'game:roll',
       gameAction((room, playerId) => room.roll(playerId)),
@@ -537,7 +572,7 @@ export async function startServer(options = {}) {
   console.log(`\n  《资本大富翁：十人商战》已启动`);
   console.log(`  本地访问: http://${shownHost}:${addr.port}`);
   console.log(`  地图主题: 可在标题页 / 等待大厅 / 对局内切换（public/themes/）`);
-  console.log(`  AI 帮主: ${llmConfigured() ? '已接入 .env 中的 OpenAI 兼容接口（3 秒超时熔断）' : '本地毒舌语料库（未配置 LLM_API_KEY，自动兜底）'}`);
+  console.log(`  AI 帮主: ${llmConfigured() ? `已接入 DeepSeek API（${llmInfo().model}，3 秒超时熔断）` : '本地毒舌语料库（未配置 DEEPSEEK_API_KEY，自动兜底）'}`);
   console.log(`  录屏/双云: 按当前优先级后置（高光打点与全量日志已落盘 data/archive）\n`);
   return { ...server, ...addr };
 }

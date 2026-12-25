@@ -7,6 +7,8 @@ import {
   SECTORS,
   BOARD_CELLS,
   BOSS,
+  MARKET_V2,
+  SHORT_CONFIG,
 } from '/shared/config.js';
 import { PANEL, clamp } from './geometry.js';
 import {
@@ -28,11 +30,9 @@ import {
 import { drawIcon } from './icons.js';
 import { getImage, drawAvatar, avatarSrc } from '../assets.js';
 
-const CARD_ORDER = ['short', 'snipe', 'shield', 'exempt'];
+const CARD_ORDER = ['snipe', 'exempt'];
 const CARD_COLORS = {
-  short: '#F87171',
   snipe: '#FBBF24',
-  shield: '#38BDF8',
   exempt: '#34D399',
 };
 const TAB_META = [
@@ -185,10 +185,18 @@ export const panelRenderers = {
     }
     if (side === 'margin') {
       const max = Math.floor((you.cash * 2) / c.price / 100) * 100;
-      return clamp(max, 0, 20000);
+      return clamp(max, 0, MARKET_V2.MAX_ORDER_SHARES);
+    }
+    if (side === 'short') {
+      const avail = this.state.market?.shortAvail?.[c.id] ?? 0;
+      const marginCap = Math.floor((you.cash * 2) / c.price / 100) * 100;
+      return Math.min(MARKET_V2.MAX_ORDER_SHARES, Math.floor(avail / 100) * 100, marginCap);
+    }
+    if (side === 'cover') {
+      return (you.shorts || []).filter((x) => x.stockId === c.id).reduce((a, x) => a + x.shares, 0);
     }
     const max = Math.floor(you.cash / c.price / 100) * 100;
-    return clamp(max, 0, 20000);
+    return clamp(max, 0, MARKET_V2.MAX_ORDER_SHARES);
   },
 
   _renderStocksTab(c, bx, by, bw, bh) {
@@ -318,16 +326,64 @@ export const panelRenderers = {
     const up = (co.changePct || 0) >= 0;
     drawText(c, co.delisted ? '—' : formatPct(co.changePct), bx + bw - 14, dy + 50, { size: 11.5, weight: 700, color: co.delisted ? P.dim : up ? P.up : P.down, align: 'right', numeric: true });
 
-    // K 线
+    // 分时 + 五档匿名盘口（订单流 / 做市流动性）
     const ky = dy + 70;
-    const kh = 96;
+    const kh = 110;
     fillRound(c, bx + 6, ky, bw - 12, kh, 10, withAlpha(P.bgTop, 0.55), 'rgba(148,163,184,0.14)', 1);
-    drawKline(c, co.kline || [], { price: co.price, roundStartPrice: co.roundStartPrice }, bx + 16, ky + 10, bw - 44, kh - 28, theme, s.round);
+    const rawPts = co.intraday && co.intraday.length >= 2 ? co.intraday : [{ t: 0, price: co.roundStartPrice || co.price }, { t: 1, price: co.price }];
+    const pts = rawPts.slice(-120);
+    const minP = Math.min(...pts.map((p) => p.price), co.price);
+    const maxP = Math.max(...pts.map((p) => p.price), co.price);
+    const span = maxP - minP || Math.max(0.01, co.price * 0.01);
+    const gx = bx + 18;
+    const gy = ky + 42;
+    const gw = Math.floor((bw - 28) * 0.38);
+    const gh = 43;
+    drawText(c, '分时', gx, ky + 17, { size: 9.6, weight: 700, color: P.muted });
+    drawText(c, `净流 ${(co.netFlow || 0) >= 0 ? '+' : ''}${(co.netFlow || 0).toLocaleString()}股`, gx + gw, ky + 17, { size: 9, weight: 700, color: (co.netFlow || 0) >= 0 ? P.up : P.down, align: 'right', numeric: true });
+    drawText(c, `买量 ${(co.buyVolume || 0).toLocaleString()} · 卖量 ${(co.sellVolume || 0).toLocaleString()}`, gx, ky + 31, { size: 8.5, weight: 500, color: P.dim, maxWidth: bw * 0.42 });
+    c.beginPath();
+    pts.forEach((p, i) => {
+      const px = gx + (i / Math.max(1, pts.length - 1)) * gw;
+      const py = gy + gh - ((p.price - minP) / span) * gh;
+      if (i) c.lineTo(px, py);
+      else c.moveTo(px, py);
+    });
+    c.strokeStyle = up ? P.up : P.down;
+    c.lineWidth = 1.5;
+    c.lineJoin = 'round';
+    c.stroke();
+    // 五档盘口：买盘/卖盘并列
+    const ob = co.orderBook || { bids: [], asks: [], bidTotal: 0, askTotal: 0 };
+    const ox = bx + Math.floor(bw * 0.48);
+    const ow = bw - Math.floor(bw * 0.48) - 16;
+    drawText(c, '买盘', ox, ky + 17, { size: 9.6, weight: 700, color: P.up });
+    drawText(c, '卖盘', ox + ow * 0.54, ky + 17, { size: 9.6, weight: 700, color: P.down });
+    for (let i = 0; i < 5; i++) {
+      const b = ob.bids?.[i];
+      const a = ob.asks?.[i];
+      const yy = ky + 31 + i * 12.5;
+      if (b) {
+        drawText(c, `买${b.level} ${b.price.toFixed(2)}`, ox, yy, { size: 8.7, weight: 600, color: P.up, numeric: true });
+        drawText(c, `${b.qty}`, ox + ow * 0.30, yy, { size: 8.3, weight: 500, color: P.muted, align: 'right', numeric: true });
+      }
+      if (a) {
+        drawText(c, `卖${a.level} ${a.price.toFixed(2)}`, ox + ow * 0.42, yy, { size: 8.7, weight: 600, color: P.down, numeric: true });
+        drawText(c, `${a.qty}`, ox + ow * 0.97, yy, { size: 8.3, weight: 500, color: P.muted, align: 'right', numeric: true });
+      }
+    }
+    drawText(c, `买盘 ¥${Math.round(ob.bidTotal || 0).toLocaleString()} · 卖盘 ¥${Math.round(ob.askTotal || 0).toLocaleString()}`, bx + 16, ky + kh - 6, { size: 8.4, weight: 600, color: P.dim, maxWidth: bw - 30 });
 
     // 持仓 / 融资 / 做空
     const own = you.holdings.find((h) => h.stockId === co.id);
     const mg = you.margins.find((m) => m.stockId === co.id);
-    const sh = you.shorts.find((x) => x.stockId === co.id);
+    const shLots = you.shorts.filter((x) => x.stockId === co.id);
+    const shShares = shLots.reduce((a, x) => a + x.shares, 0);
+    const shCollateral = shLots.reduce((a, x) => a + (x.collateral || 0), 0);
+    const shMargin = shLots.reduce((a, x) => a + (x.margin || 0), 0);
+    const shLiability = shLots.reduce((a, x) => a + (x.liability || 0), 0);
+    const shEntryAvg = shShares ? shLots.reduce((a, x) => a + x.entry * x.shares, 0) / shShares : 0;
+    const sh = shShares ? { shares: shShares, entry: shEntryAvg, collateral: shCollateral, equity: shCollateral - shLiability, marginRatio: shLiability ? shCollateral / shLiability : 0, margin: shMargin } : null;
     let infoY = ky + kh + 18;
     if (own) {
       drawText(c, `持仓 ${own.shares} 股 · 均价 ¥${own.avgCost.toFixed(2)} · 浮盈 ${formatSignedInt(own.pnl)}`, bx + 14, infoY, { size: 10.8, weight: 600, color: own.pnl >= 0 ? P.down : P.up, maxWidth: 290 });
@@ -341,7 +397,7 @@ export const panelRenderers = {
       infoY += 17;
     }
     if (sh) {
-      drawText(c, `做空 ${sh.shares} 股 @ ¥${sh.entry.toFixed(2)} · 第 ${sh.settleRound} 轮结算`, bx + 14, infoY, { size: 9.8, weight: 600, color: P.danger, maxWidth: bw - 28 });
+      drawText(c, `融券 ${sh.shares} 股 @ ¥${sh.entry.toFixed(2)} · 担保比 ${(sh.marginRatio * 100).toFixed(0)}% · 浮盈亏 ${formatSignedInt(sh.equity - (sh.margin || 0))}`, bx + 14, infoY, { size: 9.8, weight: 600, color: P.danger, maxWidth: bw - 28 });
       infoY += 17;
     }
 
@@ -349,8 +405,8 @@ export const panelRenderers = {
     const qtyY = Math.max(infoY + 4, ky + kh + 34);
     const presets = [
       { id: 100, label: '100' },
-      { id: 500, label: '500' },
       { id: 1000, label: '1000' },
+      { id: 5000, label: '5000' },
       { id: 'all', label: '最大' },
     ];
     const qx0 = bx + 14;
@@ -367,16 +423,22 @@ export const panelRenderers = {
     const previewQty = this._resolveQty('buy');
     drawText(c, this.qtyPreset === 'all' ? `最大可买 ${previewQty} 股` : `数量 ${this.qtyPreset} 股`, bx + bw - 14, qtyY + 14, { size: 9.8, weight: 600, color: P.muted, align: 'right', numeric: this.qtyPreset !== 'all' });
 
-    // 交易按钮
+    // 交易按钮：第 1 行 买入 / 卖出 / 2× 融资；第 2 行在买入正下方放「融券做空」，卖出正下方放「买券还券」
     const btnY = qtyY + 36;
-    const btnW = 128;
-    const btnH = 42;
+    const btnW = 136;
+    const btnH = 38;
     const btnGap = 8;
+    const btnH2 = 34;
+    const row2Y = btnY + btnH + 6;
     const buyQty = this._resolveQty('buy');
     const sellQty = this._resolveQty('sell');
     const marginQty = this._resolveQty('margin');
+    const shortQty = this._resolveQty('short');
+    const coverQty = this._resolveQty('cover');
+    const shortAvail = s.market.shortAvail?.[co.id] ?? 0;
     const buyCost = Math.round(buyQty * co.price);
-    const marginOwn = Math.round(((marginQty * co.price) / 2));
+    const marginOwn = Math.round((marginQty * co.price) / 2);
+    const shortMargin = Math.round(shortQty * co.price * SHORT_CONFIG.INITIAL_MARGIN_RATIO);
     const noSell = s.market.noSellRound === s.round || (s.market.lockedRound === s.round && (s.market.lockedSellIds || []).includes(co.id));
     let buyReason = '';
     if (!canTrade) buyReason = '当前不是集中交易阶段，暂不能交易';
@@ -394,6 +456,17 @@ export const panelRenderers = {
     else if (co.delisted) marginReason = '该公司已退市，无法融资';
     else if (marginQty < 100) marginReason = '可用现金不足以融资买入 100 股';
     else if (you.cash < marginOwn) marginReason = '现金不足';
+    let shortReason = '';
+    if (!canTrade) shortReason = '当前不是集中交易阶段，暂不能融券做空';
+    else if (co.delisted) shortReason = '该公司已退市，无法融券做空';
+    else if (noSell) shortReason = s.market.noSellRound === s.round ? '全盘熔断中，本轮禁止融券卖出' : '跌停锁死，当轮禁止融券卖出';
+    else if (shortAvail < 100) shortReason = '可借券源不足';
+    else if (shortQty < 100) shortReason = '保证金不足（融券保证金比例 50%）';
+    else if (shortQty > shortAvail) shortReason = `可借券源不足（当前可借 ${shortAvail.toLocaleString()} 股）`;
+    else if (you.cash < shortMargin) shortReason = `保证金不足：约需 ${formatMoney(shortMargin)}`;
+    let coverReason = '';
+    if (!canTrade) coverReason = '当前不是集中交易阶段，暂不能还券';
+    else if (!coverQty) coverReason = '没有该股票的融券空头持仓';
 
     panelButton(this, c, {
       x: bx + 14, y: btnY, w: btnW, h: btnH, label: '买入', icon: 'plus', color: P.up,
@@ -413,28 +486,28 @@ export const panelRenderers = {
       id: 'trade:margin',
       onClick: () => this.doTrade('margin', co.id, marginQty),
     });
+    // 融券做空：固定在「买入」按钮正下方
+    panelButton(this, c, {
+      x: bx + 14, y: row2Y, w: btnW, h: btnH2, label: '融券做空', icon: 'short', color: P.danger,
+      fill: withAlpha(P.danger, 0.12), border: withAlpha(P.danger, 0.42), disabled: !!shortReason, reason: shortReason,
+      id: 'trade:short', iconSize: 14,
+      onClick: () => this.doTrade('short', co.id, shortQty),
+    });
+    // 买券还券：在「卖出」正下方
+    panelButton(this, c, {
+      x: bx + 14 + btnW + btnGap, y: row2Y, w: btnW, h: btnH2, label: '买券还券', icon: 'swap', color: P.gold,
+      fill: withAlpha(P.gold, 0.10), border: withAlpha(P.gold, 0.38), disabled: !!coverReason, reason: coverReason,
+      id: 'trade:cover', iconSize: 14,
+      onClick: () => this.doTrade('cover', co.id, coverQty || null),
+    });
+    drawText(c, '保证金 50%', bx + 14 + (btnW + btnGap) * 2 + 8, row2Y + 8, { size: 8.8, weight: 600, color: P.dim });
+    drawText(c, '维持线 130%', bx + 14 + (btnW + btnGap) * 2 + 8, row2Y + 21, { size: 8.8, weight: 600, color: P.dim });
 
-    // 做空按钮
-    const shortY = btnY + btnH + 10;
-    const shortCard = you.cards.short || 0;
-    if (shortCard > 0) {
-      let shortReason = '';
-      if (!canTrade) shortReason = '当前不是集中交易阶段，暂不能使用策略卡';
-      else if (co.delisted) shortReason = '已退市公司无法做空';
-      panelButton(this, c, {
-        x: bx + 14, y: shortY, w: bw - 28, h: 34, label: `使用做空券（余 ${shortCard}）· 做空 500 股`, icon: 'short', color: P.danger,
-        fill: withAlpha(P.danger, 0.12), border: withAlpha(P.danger, 0.42), disabled: !!shortReason, reason: shortReason,
-        id: 'card:short', iconSize: 15,
-        onClick: () => this.doCard('short', co.id),
-      });
-    } else {
-      drawText(c, '匿名做空券可在黑市格购入；做空 500 股，下一轮结算。', bx + 16, shortY + 17, { size: 10, weight: 500, color: P.dim, maxWidth: bw - 32 });
-    }
     // 提示
-    const hintY = shortY + 44;
+    const hintY = row2Y + btnH2 + 9;
     let hint = '';
     if (co.special === 'cnpc') {
-      hint = '中国石油行情由独立市场机制驱动，不适用普通买卖冲击与做空打压；请以实时盘面为准。';
+      hint = '中国石油行情由独立市场机制驱动；请以实时盘面为准。';
     } else if (co.delisted) {
       hint = '公司已退市，持仓市值归零，无法继续交易。';
     } else if (co.ownerId === this.playerId) {
@@ -442,10 +515,10 @@ export const panelRenderers = {
     } else if (co.ownerId) {
       hint = `控股股东：${this.playersById.get(co.ownerId)?.name || '—'}；踩中合作费 ¥${Math.round(co.price * 0.2 * 1000 * this.rentMultiplier()).toLocaleString()}。`;
     } else {
-      hint = '股价由净买入量、踩格业绩与宏观事件共同驱动；踩中无主公司可出资 1,000 股控股。';
+      hint = '股价由订单流与做市流动性驱动；卖出、融券做空会压低价格，买券还券会推高价格。';
     }
-    const hintLines = wrapText(c, hint, bw - 28, font(9.8, 500), 2);
-    hintLines.forEach((ln, i) => drawText(c, ln, bx + 14, hintY + i * 15, { size: 9.8, weight: 500, color: P.dim }));
+    const hintLines = wrapText(c, hint, bw - 28, font(9.5, 500), 2);
+    hintLines.forEach((ln, i) => drawText(c, ln, bx + 14, hintY + i * 14, { size: 9.5, weight: 500, color: P.dim }));
   },
 
   // ───────────────────────── 帮派 ─────────────────────────
@@ -465,7 +538,7 @@ export const panelRenderers = {
     const options = eligible.map((p) => ({
       id: p.id,
       label: p.name,
-      sub: `总资产 ${formatMoney(p.assets)} · 无帮派`,
+      sub: `总净资产 ${formatMoney(p.assets)} · 无帮派`,
       charId: p.charId,
       avatarUrl: p.avatarUrl || null,
       color: p.color,
@@ -495,7 +568,7 @@ export const panelRenderers = {
       .map((p) => ({
         id: p.id,
         label: p.name,
-        sub: `${p.gangName ? `当前：${p.gangName}` : '无帮派'} · 总资产 ${formatMoney(p.assets)}${p.isBossInsider ? ' · 掰帮帮内人' : ''}`,
+        sub: `${p.gangName ? `当前：${p.gangName}` : '无帮派'} · 总净资产 ${formatMoney(p.assets)}${p.isBossInsider ? ' · 掰帮帮内人' : ''}`,
         charId: p.charId,
         avatarUrl: p.avatarUrl || null,
         color: p.color,
@@ -609,7 +682,7 @@ export const panelRenderers = {
         statusText = '你本轮是帮内人：免 8% 保护费 · 享 30% 保护费分成 · 须完成护盘任务';
         statusCol = P.gold;
       } else {
-        statusText = `你本轮是帮外人：收盘需缴总资产 8% 保护费${you.cards.exempt ? '（有豁免令，将自动抵消）' : ''}`;
+        statusText = `你本轮是帮外人：收盘需缴总净资产 8% 保护费${you.cards.exempt ? '（有豁免令，将自动抵消）' : ''}`;
         statusCol = P.muted;
       }
       drawText(c, statusText, x + 14, y + 136, { size: 9.8, weight: 600, color: statusCol, maxWidth: bw - 28 });
@@ -1055,7 +1128,7 @@ export const panelRenderers = {
     const b = you.breakdown;
     const ownedCards = CARD_ORDER.filter((id) => (you.cards[id] || 0) > 0);
     const posCount = you.shorts.length + you.margins.length;
-    const contentH = 124 + 36 + ownedCards.length * 92 + (ownedCards.length ? 0 : 76) + 38 + Math.max(1, posCount) * 44 + (you.insiderTask || you.windfallDoubleActive || you.bailoutUsed || you.leftBoss ? 42 : 0) + 20;
+    const contentH = 150 + 36 + ownedCards.length * 92 + (ownedCards.length ? 0 : 76) + 38 + Math.max(1, posCount) * 44 + (you.insiderTask || you.windfallDoubleActive || you.bailoutUsed || you.leftBoss ? 42 : 0) + 20;
     const maxScroll = Math.max(0, contentH - (bh - 6));
     this.handScroll = clamp(Number(this.handScroll) || 0, 0, maxScroll);
     const scroll = this.handScroll;
@@ -1066,9 +1139,9 @@ export const panelRenderers = {
     let yy = by + 2 - scroll;
 
     // 资产卡
-    fillRound(c, bx, yy, bw, 124, 16, P.panelSoft, P.panelBorder, 1);
-    drawText(c, '我的资产', bx + 14, yy + 22, { size: 12.5, weight: 800, color: P.gold });
-    drawText(c, `总资产 ${formatMoney(you.totalAssets)}`, bx + bw - 14, yy + 22, { size: 11, weight: 700, color: P.text, align: 'right', numeric: true });
+    fillRound(c, bx, yy, bw, 150, 16, P.panelSoft, P.panelBorder, 1);
+    drawText(c, '我的总净资产', bx + 14, yy + 22, { size: 12.5, weight: 800, color: P.gold });
+    drawText(c, `净资产 ${formatMoney(you.totalAssets)}`, bx + bw - 14, yy + 22, { size: 11, weight: 700, color: P.text, align: 'right', numeric: true });
     drawText(c, formatMoney(you.totalAssets), bx + 14, yy + 54, { size: 26, weight: 800, color: P.text, numeric: true });
     const tags = [];
     if (you.isInsider) tags.push({ t: '掰帮帮内人', c: P.gold });
@@ -1086,14 +1159,16 @@ export const panelRenderers = {
       ['股票市值', formatMoney(b.stocks + b.marginValue)],
       ['帮派权益', formatMoney(b.gangEquity)],
       ['融资负债', b.marginDebt > 0 ? `-${formatMoney(b.marginDebt)}` : '¥0'],
+      ['融券权益', formatMoney(b.shortEquity || 0)],
+      ['融券负债', (b.shortLiability || 0) > 0 ? `-${formatMoney(b.shortLiability)}` : '¥0'],
     ];
     cells.forEach(([k, v], i) => {
       const cx2 = bx + 14 + (i % 2) * 206;
-      const cy2 = yy + 82 + Math.floor(i / 2) * 19;
+      const cy2 = yy + 82 + Math.floor(i / 2) * 17;
       drawText(c, k, cx2, cy2, { size: 10, weight: 500, color: P.muted });
-      drawText(c, v, cx2 + 186, cy2, { size: 10.5, weight: 700, color: i === 3 && b.marginDebt > 0 ? P.up : P.text, align: 'right', numeric: true });
+      drawText(c, v, cx2 + 186, cy2, { size: 10.5, weight: 700, color: (i === 3 && b.marginDebt > 0) || i === 5 ? P.up : P.text, align: 'right', numeric: true });
     });
-    yy += 132;
+    yy += 158;
 
     // 策略卡包
     drawText(c, '策略卡包', bx + 2, yy + 14, { size: 12.5, weight: 800, color: P.text });
@@ -1103,7 +1178,7 @@ export const panelRenderers = {
       fillRound(c, bx, yy, bw, 68, 13, P.panelSoft, 'rgba(148,163,184,0.14)', 1);
       drawIcon(c, 'card', bx + 30, yy + 34, 24, P.dim);
       drawText(c, '暂时没有策略卡', bx + 52, yy + 26, { size: 11.5, weight: 700, color: P.muted });
-      drawText(c, '踩中黑市格可购入做空券、免死金牌、豁免令；每轮后三名也有机会获得。', bx + 52, yy + 45, { size: 9.5, weight: 500, color: P.dim, maxWidth: bw - 68 });
+      drawText(c, '踩中黑市格可购入保护费豁免令、黑市情报；每轮后三名也有机会获得卡牌。', bx + 52, yy + 45, { size: 9.5, weight: 500, color: P.dim, maxWidth: bw - 68 });
       yy += 76;
     } else {
       ownedCards.forEach((id) => {
@@ -1117,9 +1192,7 @@ export const panelRenderers = {
         drawText(c, `×${you.cards[id]}`, bx + bw - 14, yy + 24, { size: 12, weight: 800, color: col, align: 'right', numeric: true });
         const descLines = wrapText(c, card.desc, bw - 80, font(9.6, 500), 2);
         descLines.forEach((ln, i) => drawText(c, ln, bx + 66, yy + 42 + i * 14.5, { size: 9.6, weight: 500, color: P.muted }));
-        if (id === 'short') {
-          panelButton(this, c, { x: bx + bw - 100, y: yy + 54, w: 86, h: 24, label: '去股市选股', icon: 'chart', color: P.danger, fill: withAlpha(P.danger, 0.1), border: withAlpha(P.danger, 0.35), size: 9.5, iconSize: 11, id: 'hand:toStocks', onClick: () => { this.activeTab = 'stocks'; this.syncChatInput(); this.pushToast('在股市选中目标后，点击「使用做空券」', 'info'); } });
-        } else if (id === 'snipe') {
+        if (id === 'snipe') {
           const dis = !you.canTrade;
           panelButton(this, c, { x: bx + bw - 112, y: yy + 54, w: 98, h: 24, label: '狙击当前榜一', icon: 'snipe', color: P.gold, fill: P.goldSoft, border: withAlpha(P.gold, 0.4), size: 9.5, iconSize: 11, id: 'hand:useSnipe', disabled: dis, reason: '策略卡只能在集中交易阶段使用', onClick: () => this.doCard('snipe') });
         } else {
@@ -1134,7 +1207,7 @@ export const panelRenderers = {
     drawText(c, '仓位与状态', bx + 2, yy + 14, { size: 12.5, weight: 800, color: P.text });
     yy += 28;
     if (!posCount) {
-      drawText(c, '暂无融资 / 做空仓位', bx + 4, yy + 12, { size: 10.2, weight: 500, color: P.dim });
+      drawText(c, '暂无融资 / 融券仓位', bx + 4, yy + 12, { size: 10.2, weight: 500, color: P.dim });
       yy += 34;
     } else {
       you.margins.forEach((m) => {
@@ -1147,8 +1220,8 @@ export const panelRenderers = {
       you.shorts.forEach((sh) => {
         fillRound(c, bx, yy, bw, 38, 10, 'rgba(244,63,94,0.07)', 'rgba(244,63,94,0.2)', 1);
         drawIcon(c, 'short', bx + 20, yy + 19, 15, P.danger);
-        drawText(c, `做空 ${sh.name} ${sh.shares} 股 @ ¥${sh.entry.toFixed(2)} · 第 ${sh.settleRound} 轮结算`, bx + 34, yy + 13, { size: 9.8, weight: 700, color: P.danger, maxWidth: bw - 50 });
-        drawText(c, `现价 ¥${sh.price.toFixed(2)} · 浮动盈亏 ${formatSignedInt((sh.entry - sh.price) * sh.shares)}`, bx + 34, yy + 28, { size: 9.2, weight: 500, color: P.muted });
+        drawText(c, `融券 ${sh.name} ${sh.shares} 股 @ ¥${sh.entry.toFixed(2)} · 担保比 ${(sh.marginRatio * 100).toFixed(0)}%`, bx + 34, yy + 13, { size: 9.8, weight: 700, color: P.danger, maxWidth: bw - 50 });
+        drawText(c, `现价 ¥${sh.price.toFixed(2)} · 担保 ¥${formatMoney(sh.collateral)} · 浮盈亏 ${formatSignedInt(sh.equity - (sh.margin || 0))}`, bx + 34, yy + 28, { size: 9.2, weight: 500, color: P.muted });
         yy += 44;
       });
     }

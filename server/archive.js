@@ -88,6 +88,7 @@ export function archiveGame(room) {
     leaks: state.leaks,
     boss: state.boss,
     market: state.market,
+    funds: state.funds || [],
     swanLog: state.swanLog,
     ticker: state.ticker,
     publicFeed: state.publicFeed,
@@ -113,7 +114,10 @@ export function archiveGame(room) {
       markersCsv: 'highlights_markers.csv',
       fullGameDataJsonl: 'full_game_data.jsonl',
       finalStateJson: 'final_state.json',
+      replayManifest: room.replayInfo ? 'replay/manifest.json' : null,
+      replayFrames: room.replayInfo ? 'replay/frames.jsonl.gz' : null,
     },
+    replay: room.replayInfo || null,
     recordings: {
       status: 'deferred',
       note: '4K 30p 录屏与双云高可用按当前优先级后置；高光时间码与全量事件日志已按后续接入格式落盘。',
