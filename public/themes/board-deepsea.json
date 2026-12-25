@@ -1,0 +1,77 @@
+{
+  "id": "deepsea",
+  "name": "深海金环",
+  "subtitle": "默认主题 · 深海军蓝 × 暖金几何",
+  "palette": {
+    "bgTop": "#07101F",
+    "bgBottom": "#0C172B",
+    "panel": "rgba(10, 18, 34, 0.90)",
+    "panelSoft": "rgba(13, 24, 44, 0.76)",
+    "panelBorder": "rgba(148, 163, 184, 0.24)",
+    "panelLine": "rgba(148, 163, 184, 0.14)",
+    "text": "#F8FAFC",
+    "muted": "#A7B4C8",
+    "dim": "#6F7F97",
+    "gold": "#FBBF24",
+    "goldDeep": "#F59E0B",
+    "goldSoft": "rgba(251, 191, 36, 0.14)",
+    "cyan": "#22D3EE",
+    "cyanSoft": "rgba(34, 211, 238, 0.12)",
+    "purple": "#A78BFA",
+    "purpleSoft": "rgba(167, 139, 250, 0.14)",
+    "danger": "#F43F5E",
+    "dangerSoft": "rgba(244, 63, 94, 0.14)",
+    "up": "#EF4444",
+    "down": "#10B981",
+    "tagBg": "rgba(15, 23, 42, 0.78)",
+    "tagText": "#F8FAFC",
+    "buttonText": "#0B1428"
+  },
+  "board": {
+    "origin": { "x": 480, "y": 112 },
+    "cellSize": 100,
+    "tile": {
+      "bg": "#F7F4EA",
+      "bgAlt": "#FFFDF8",
+      "text": "#1B2436",
+      "muted": "#64748B",
+      "border": "rgba(15, 23, 42, 0.10)",
+      "shadow": "rgba(2, 6, 23, 0.38)",
+      "radius": 15,
+      "inset": 4,
+      "topBand": 7
+    },
+    "token": {
+      "radius": 10.5,
+      "ring": "#FFFFFF",
+      "shadow": "rgba(0, 0, 0, 0.45)"
+    },
+    "labels": true,
+    "sector": {
+      "tech": { "color": "#3B82F6", "soft": "#E9F1FF", "ink": "#1D4ED8" },
+      "realty": { "color": "#F97316", "soft": "#FFF1E5", "ink": "#C2410C" },
+      "finance": { "color": "#8B5CF6", "soft": "#F3EEFF", "ink": "#6D28D9" },
+      "consumer": { "color": "#EC4899", "soft": "#FFECF5", "ink": "#BE185D" },
+      "energy": { "color": "#F59E0B", "soft": "#FFF7DF", "ink": "#B45309" }
+    },
+    "special": {
+      "swan": { "bg": "#6F1D27", "bgAlt": "#4A131B", "ink": "#FEE2E2", "accent": "#F87171", "sub": "#FCA5A5" },
+      "swanRelic": { "bg": "#3A2730", "bgAlt": "#2D1F26", "ink": "#CBD5E1", "accent": "#94A3B8" },
+      "windfall": { "bg": "#FFF3CE", "bgAlt": "#FFE8A8", "ink": "#6B3B00", "accent": "#D98A00" },
+      "internet": { "bg": "#E3F7FF", "bgAlt": "#CFF1FF", "ink": "#0E5A72", "accent": "#0891B2" },
+      "gang": { "bg": "#2A1E4D", "bgAlt": "#1F163B", "ink": "#EDE9FE", "accent": "#A78BFA" },
+      "delisted": { "bg": "#D7DCE3", "bgAlt": "#C3CAD4", "ink": "#6B7280", "accent": "#9CA3AF" }
+    },
+    "boardFrame": {
+      "stroke": "rgba(251, 191, 36, 0.58)",
+      "glow": "rgba(251, 191, 36, 0.18)"
+    },
+    "particles": "gold",
+    "assets": {
+      "backdrop": "/assets/map/deepsea-backdrop.svg",
+      "board": "/assets/map/deepsea-board.svg",
+      "tileTexture": null,
+      "icons": {}
+    }
+  }
+}

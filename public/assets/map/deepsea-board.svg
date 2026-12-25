@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800">
+  <defs>
+    <linearGradient id="frame" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#172A49"/>
+      <stop offset="0.5" stop-color="#0A1527"/>
+      <stop offset="1" stop-color="#0E1E38"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FDE68A"/>
+      <stop offset="0.55" stop-color="#FBBF24"/>
+      <stop offset="1" stop-color="#D97706"/>
+    </linearGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#67E8F9"/>
+      <stop offset="1" stop-color="#0E7490"/>
+    </linearGradient>
+    <radialGradient id="core" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FBBF24" stop-opacity="0.18"/>
+      <stop offset="0.5" stop-color="#F59E0B" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#0A1527" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94A3B8" fill-opacity="0.16"/>
+    </pattern>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="6" y="6" width="788" height="788" rx="42" fill="url(#frame)" stroke="#FBBF24" stroke-opacity="0.35" stroke-width="2"/>
+  <rect x="6" y="6" width="788" height="788" rx="42" fill="url(#dots)"/>
+  <rect x="14" y="14" width="772" height="772" rx="36" fill="url(#core)"/>
+  <rect x="18" y="18" width="764" height="764" rx="33" fill="none" stroke="url(#gold)" stroke-opacity="0.35" stroke-width="1.5"/>
+  <rect x="26" y="26" width="748" height="748" rx="28" fill="none" stroke="#94A3B8" stroke-opacity="0.14" stroke-width="1" stroke-dasharray="3 7"/>
+
+  <!-- 四角金饰 -->
+  <g fill="none" stroke="url(#gold)" stroke-width="3" stroke-linecap="round" filter="url(#glow)">
+    <path d="M 48 96 V 58 Q 48 48 58 48 H 96"/>
+    <path d="M 752 96 V 58 Q 752 48 742 48 H 704"/>
+    <path d="M 48 704 V 742 Q 48 752 58 752 H 96"/>
+    <path d="M 752 704 V 742 Q 752 752 742 752 H 704"/>
+  </g>
+  <g fill="#FBBF24">
+    <circle cx="58" cy="58" r="3.2"/>
+    <circle cx="742" cy="58" r="3.2"/>
+    <circle cx="58" cy="742" r="3.2"/>
+    <circle cx="742" cy="742" r="3.2"/>
+  </g>
+
+  <!-- 内层圆环与刻度 -->
+  <g transform="translate(400 400)" fill="none">
+    <circle r="378" stroke="url(#gold)" stroke-opacity="0.28" stroke-width="1.6"/>
+    <circle r="366" stroke="#94A3B8" stroke-opacity="0.16" stroke-width="1" stroke-dasharray="2 8"/>
+    <circle r="212" stroke="url(#cyan)" stroke-opacity="0.34" stroke-width="1.6"/>
+    <circle r="196" stroke="#FBBF24" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="26 12"/>
+    <g stroke="#FBBF24" stroke-opacity="0.5" stroke-width="2">
+      <line x1="0" y1="-378" x2="0" y2="-392"/>
+      <line x1="0" y1="378" x2="0" y2="392"/>
+      <line x1="-378" y1="0" x2="-392" y2="0"/>
+      <line x1="378" y1="0" x2="392" y2="0"/>
+    </g>
+    <!-- 斜向连线 -->
+    <g stroke="url(#cyan)" stroke-opacity="0.28" stroke-width="1.4" stroke-linecap="round">
+      <path d="M -160 -150 L -125 -126 L -88 -140 L -47 -98 L -8 -112 L 34 -70"/>
+    </g>
+    <g fill="#22D3EE" fill-opacity="0.5">
+      <circle cx="-125" cy="-126" r="3"/>
+      <circle cx="-47" cy="-98" r="3"/>
+      <circle cx="34" cy="-70" r="3"/>
+    </g>
+    <!-- 罗盘刻度 -->
+    <g stroke="#CBD5E1" stroke-opacity="0.22" stroke-width="1">
+      <path d="M -320 -200 A 378 378 0 0 1 -200 -320"/>
+      <path d="M 320 200 A 378 378 0 0 1 200 320"/>
+    </g>
+  </g>
+
+  <!-- 两侧光带装饰 -->
+  <g stroke="url(#gold)" stroke-opacity="0.35" fill="none" stroke-linecap="round">
+    <path d="M 36 300 Q 24 400 36 500" stroke-width="2"/>
+    <path d="M 764 300 Q 776 400 764 500" stroke-width="2"/>
+  </g>
+  <g stroke="url(#cyan)" stroke-opacity="0.3" fill="none" stroke-linecap="round">
+    <path d="M 300 36 Q 400 24 500 36" stroke-width="2"/>
+    <path d="M 300 764 Q 400 776 500 764" stroke-width="2"/>
+  </g>
+
+  <!-- 顶部与底部微型标记 -->
+  <g transform="translate(400 44)" fill="none" stroke="#FBBF24" stroke-opacity="0.65">
+    <path d="M -12 0 L 0 -9 L 12 0 L 0 9 Z" fill="#FBBF24" fill-opacity="0.16" stroke-width="1.4"/>
+    <circle r="2" fill="#FBBF24"/>
+  </g>
+  <g transform="translate(400 756)" fill="none" stroke="#22D3EE" stroke-opacity="0.65">
+    <path d="M -12 0 L 0 -9 L 12 0 L 0 9 Z" fill="#22D3EE" fill-opacity="0.12" stroke-width="1.4"/>
+    <circle r="2" fill="#22D3EE"/>
+  </g>
+</svg>

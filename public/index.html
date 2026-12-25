@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07101F">
+  <meta name="description" content="《资本大富翁：十人商战》——10 人同步、10 轮三幕剧、股票控股、AI 经济黑帮、明暗群聊泄露的网页派对游戏。">
+  <title>资本大富翁：十人商战</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- 载入中 -->
+    <div id="loading" class="loading-screen">
+      <div class="loading-mark">
+        <svg viewBox="0 0 120 120" width="72" height="72" aria-hidden="true">
+          <defs>
+            <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FDE68A"/><stop offset="0.55" stop-color="#FBBF24"/><stop offset="1" stop-color="#D97706"/></linearGradient>
+            <linearGradient id="lc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#67E8F9"/><stop offset="1" stop-color="#0891B2"/></linearGradient>
+          </defs>
+          <circle cx="60" cy="60" r="46" fill="none" stroke="url(#lg)" stroke-width="3"/>
+          <circle cx="60" cy="60" r="34" fill="none" stroke="url(#lc)" stroke-width="2" stroke-dasharray="6 7"/>
+          <path d="M36 72 L52 54 L64 62 L84 38" fill="none" stroke="url(#lg)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="84" cy="38" r="4.5" fill="#FBBF24"/>
+        </svg>
+      </div>
+      <div class="loading-title">资本大富翁 <em>十人商战</em></div>
+      <div class="loading-sub" id="loading-sub">正在布置证券交易所…</div>
+    </div>
+
+    <!-- 开屏轮播 / 规则手册 -->
+    <div id="carousel" class="screen overlay-screen hidden" aria-label="规则手册开屏轮播">
+      <div class="stage-shell">
+        <div class="stage-frame carousel-frame">
+          <img id="carousel-img" class="carousel-img fade-in" src="/assets/rules/rule-1.webp" alt="规则介绍图" draggable="false">
+          <div class="carousel-vignette"></div>
+          <div class="carousel-progress-track"><div id="carousel-progress" class="carousel-progress"></div></div>
+          <header class="carousel-top">
+            <div class="brand brand--small">
+              <span class="brand-mark"><i></i></span>
+              <div class="brand-text"><strong>资本大富翁</strong><span>规则手册 · 开场轮播</span></div>
+            </div>
+            <button id="carousel-skip" class="pill-btn pill-btn--ghost">跳过轮播 →</button>
+          </header>
+          <div class="carousel-bottom">
+            <div class="carousel-caption">
+              <span id="carousel-count" class="carousel-count">01 / 03</span>
+              <span id="carousel-label" class="carousel-label">玩法总览 · 十轮三幕剧</span>
+            </div>
+            <div class="carousel-controls">
+              <button id="carousel-prev" class="circle-btn" aria-label="上一张">←</button>
+              <div id="carousel-dots" class="carousel-dots" role="tablist" aria-label="规则图切换">
+                <button data-slide="0" class="active" aria-label="规则 01"></button>
+                <button data-slide="1" aria-label="规则 02"></button>
+                <button data-slide="2" aria-label="规则 03"></button>
+              </div>
+              <button id="carousel-next" class="circle-btn" aria-label="下一张">→</button>
+              <button id="carousel-cta" class="btn-primary btn-primary--small">下一张 <span>→</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 标题页 -->
+    <section id="screen-title" class="screen">
+      <div class="stage-shell">
+        <div class="stage-frame title-frame">
+          <canvas id="title-canvas" width="1920" height="1080" aria-hidden="true"></canvas>
+          <div class="title-overlay">
+            <header class="title-top">
+              <div class="brand">
+                <span class="brand-mark"><i></i></span>
+                <div class="brand-text">
+                  <strong>资本大富翁 <em>十人商战</em></strong>
+                  <span>CAPITAL MONOPOLY · 10 PLAYERS</span>
+                </div>
+              </div>
+              <nav class="title-actions" aria-label="标题页功能">
+                <button id="btn-rules" class="pill-btn">规则手册</button>
+                <button id="btn-theme" class="pill-btn">地图主题 · 深海金环</button>
+                <button id="btn-sound" class="pill-btn">音效 · 开</button>
+                <button id="btn-join" class="pill-btn pill-btn--gold">有房间号？点此加入</button>
+              </nav>
+            </header>
+
+            <main class="title-hero">
+              <div class="hero-eyebrow"><span class="eyebrow-line"></span> FINANCIAL BOARD GAME · 10 人同步 · 10 轮三幕剧</div>
+              <h1 class="hero-title"><span class="title-gold">资本</span>大富翁</h1>
+              <div class="hero-subline">
+                <span class="hero-sub-strong">十人商战</span>
+                <span class="hero-sub-divider"></span>
+                <span class="hero-sub-text">同步自走棋 × 股票交易 × 控股收租 × 帮派暗战</span>
+              </div>
+              <p class="hero-desc">十个人，十轮棋，一个 AI 经济黑帮。踩格收租、自由炒股、每两轮 IPO、黑天鹅与 1990 泡沫轮番引爆；明群暗群里说过的每句话，都可能被内鬼截屏泄露。</p>
+              <div class="hero-actions">
+                <button id="btn-start" class="btn-primary btn-primary--hero">
+                  <span class="btn-primary-main"><span id="btn-start-label">开始游戏</span><span class="btn-arrow">→</span></span>
+                  <span id="btn-start-sub" class="btn-primary-sub">创建房间 / 单人即可开局，AI 自动补位</span>
+                </button>
+                <button id="btn-rules-2" class="btn-ghost btn-ghost--gold">查看规则手册</button>
+              </div>
+              <div class="hero-stats">
+                <div class="hero-stat"><strong>10<span>人</span></strong><span>同步掷骰 · 同屏博弈</span></div>
+                <div class="hero-stat"><strong>10<span>轮</span></strong><span>三幕剧 · 约 12–15 分钟</span></div>
+                <div class="hero-stat"><strong>28<span>格</span></strong><span>4 大板块 · 环形棋盘</span></div>
+                <div class="hero-stat"><strong>7<span>大</span></strong><span>历史黑天鹅 + 1990 泡沫</span></div>
+              </div>
+              <button id="title-room-hint" class="title-room-hint">有房间号？点此加入</button>
+            </main>
+
+            <aside class="title-boss-card">
+              <div class="title-boss-img"><img src="/assets/characters/boss.webp" alt="大肥鱼帮主" draggable="false"></div>
+              <div class="title-boss-copy">
+                <span class="title-boss-kicker">本局 AI 帮主 · 掰帮</span>
+                <strong>大肥鱼帮主 <em>dsflash1214</em></strong>
+                <p>挑帮内人、收 8% 保护费、公账拉盘/砸盘；3 秒超时熔断，绝不卡回合。</p>
+              </div>
+            </aside>
+
+            <footer class="title-foot">
+              <span>约定 10 人 · 全程电子记账 · 零淘汰 · 全员战至第 10 轮</span>
+              <span class="foot-right">4K 30p 节目成片适配 · 录屏归档后置预留</span>
+            </footer>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 入场登记 / 上传头像与姓名 -->
+    <div id="char-modal" class="screen overlay-screen hidden" role="dialog" aria-modal="true" aria-label="入场登记：上传头像与填写姓名">
+      <div class="stage-shell">
+        <div class="stage-frame modal-stage">
+          <div class="char-card">
+            <header class="char-head">
+              <div>
+                <div id="char-kicker" class="char-kicker">ENTRY REGISTRATION · PROFILE</div>
+                <h2 id="char-title">入场登记</h2>
+                <p id="char-subtitle" class="char-subtitle">开场由你自己上传头像、填写姓名；真人不再从预设角色中选择。</p>
+              </div>
+              <div class="char-head-right">
+                <span id="char-room-chip" class="room-chip hidden">房间 #----</span>
+                <button id="char-close" class="icon-btn" aria-label="关闭">✕</button>
+              </div>
+            </header>
+            <div class="char-top">
+              <div class="name-field">
+                <label class="field-label" for="name-input">你的姓名 / 昵称 <small>最多 12 字 · 会显示在资产榜、棋盘与录屏角标</small></label>
+                <div class="name-row">
+                  <input id="name-input" class="text-input" type="text" maxlength="12" placeholder="输入你的姓名或资本圈代号" autocomplete="off" spellcheck="false">
+                  <button id="btn-random-name" class="mini-btn">随机取名</button>
+                </div>
+              </div>
+              <div id="speed-row" class="speed-row">
+                <span class="field-label">游戏节奏 <small>标准更沉浸，极速适合演练</small></span>
+                <div class="seg">
+                  <button id="speed-standard" class="active">标准节奏<small>60–80s / 轮</small></button>
+                  <button id="speed-fast">极速演练<small>约 4–5 分钟</small></button>
+                </div>
+              </div>
+            </div>
+            <div class="char-body">
+              <div class="char-pick avatar-pick">
+                <div class="pick-head">
+                  <span class="pick-label">你的头像 <em>自定义上传</em></span>
+                  <span class="pick-hint">PNG / JPG / WebP · 可选 ≤ 8MB · 自动裁为 512×512 圆形头像</span>
+                </div>
+                <div class="avatar-uploader">
+                  <button id="avatar-preview-btn" type="button" class="avatar-preview-btn" aria-label="上传头像" title="点击选择本地图片">
+                    <img id="avatar-preview" alt="头像预览" draggable="false" hidden>
+                    <span id="avatar-placeholder" class="avatar-placeholder">
+                      <span id="avatar-placeholder-text">头像</span>
+                      <small>点击上传</small>
+                    </span>
+                    <span class="avatar-plus" aria-hidden="true">＋</span>
+                  </button>
+                  <div class="avatar-upload-side">
+                    <div class="avatar-upload-title">开场由你自己上传头像与姓名</div>
+                    <p class="avatar-upload-desc">真人玩家统一使用自己的自定义头像：可上传本地图片，也可以用昵称自动生成专属首字头像。头像会出现在等待大厅、资产榜、棋盘棋子与终局画面中；姓名会显示在资产榜、群聊发言、播报与录屏角标；10 个内置预设角色图仅继续供 AI 陪玩使用。</p>
+                    <div class="avatar-upload-actions">
+                      <input id="avatar-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+                      <button id="avatar-upload-btn" type="button" class="mini-btn avatar-btn">选择本地图片</button>
+                      <button id="avatar-reset-btn" type="button" class="mini-btn avatar-btn hidden">改用昵称首字头像</button>
+                    </div>
+                    <div id="avatar-status" class="avatar-status" role="status">将根据你的昵称自动生成首字头像；也可上传自己的图片。</div>
+                  </div>
+                </div>
+                <div class="avatar-steps">
+                  <div class="avatar-step"><strong>01</strong><span><b>上传头像</b><small>本地图片或昵称首字头像</small></span></div>
+                  <div class="avatar-step"><strong>02</strong><span><b>填写姓名</b><small>最多 12 字 · 可随机取名</small></span></div>
+                  <div class="avatar-step"><strong>03</strong><span><b>进入牌桌</b><small>好友加入自动替换 AI 席位</small></span></div>
+                </div>
+                <div class="avatar-note">开放接口已预留：<code>POST /api/avatars</code> 上传头像 → 返回 <code>avatarUrl</code>；<code>GET /api/avatars/:file</code> 读取头像；房间与对局中所有玩家记录统一携带 <code>avatarUrl</code> 与 <code>name</code>。</div>
+              </div>
+              <aside class="boss-card">
+                <div class="boss-card-top"><span class="boss-kicker">THIS GAME'S BOSS</span><span class="boss-tag">AI 帮主</span></div>
+                <div class="boss-img-wrap"><img src="/assets/characters/boss.webp" alt="大肥鱼帮主" draggable="false"></div>
+                <div class="boss-name">大肥鱼帮主 <em>dsflash1214</em></div>
+                <p class="boss-desc">圆滚滚的金链墨镜大肥鱼，掰帮帮主。每轮挑 2–3 名帮内人免保护费、发护盘任务；帮外人交 8%，还会按你的盈亏毒舌嘲讽。</p>
+                <div class="boss-points"><span>8% 保护费</span><span>公账拉盘 / 砸盘</span><span>3 秒超时熔断</span><span>本地梗库兜底</span></div>
+                <div class="boss-quote">“这波我在大气层，你在天台层。”</div>
+              </aside>
+            </div>
+            <footer class="char-foot">
+              <div class="char-foot-left">
+                <div id="char-selected" class="char-selected">身份：</div>
+                <div id="char-error" class="form-error" role="alert"></div>
+              </div>
+              <div class="char-foot-actions">
+                <button id="char-solo" class="btn-ghost btn-ghost--gold">单机快速开局</button>
+                <button id="char-submit" class="btn-primary btn-primary--medium"><span>进入等待大厅</span></button>
+              </div>
+            </footer>
+            <div class="char-tip">房间默认 10 人：你 + 9 名 AI 陪玩；好友通过房间号/邀请链接加入，会自动替换一个 AI 席位，并各自上传自己的头像与填写姓名。选择“单机快速开局”会直接进入准备倒计时。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 加入房间 -->
+    <div id="join-modal" class="screen overlay-screen hidden" role="dialog" aria-modal="true" aria-label="加入房间">
+      <div class="stage-shell">
+        <div class="stage-frame modal-stage">
+          <div class="join-card">
+            <button id="join-close" class="icon-btn join-close" aria-label="关闭">✕</button>
+            <div class="char-kicker">JOIN A TABLE</div>
+            <h2>输入房间号</h2>
+            <p>好友发来的邀请链接里带有 4 位房间号；输入后选择角色，即可替换一个 AI 席位加入牌桌。</p>
+            <div class="join-row">
+              <input id="join-code-input" class="text-input join-input" type="text" maxlength="4" placeholder="ABCD" autocomplete="off" autocapitalize="characters" spellcheck="false">
+              <button id="join-confirm" class="btn-primary btn-primary--medium"><span>查找房间 →</span></button>
+            </div>
+            <div id="join-error" class="form-error" role="alert"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 等待大厅 -->
+    <section id="screen-lobby" class="screen hidden">
+      <div class="stage-shell">
+        <div class="stage-frame lobby-frame" id="lobby-frame">
+          <canvas id="lobby-canvas" width="1920" height="1080" aria-label="等待大厅"></canvas>
+          <div class="lobby-hud">
+            <header class="lobby-top">
+              <div class="lobby-brand">
+                <span class="brand-mark"><i></i></span>
+                <div class="brand-text">
+                  <strong>资本大富翁 <em>等待大厅</em></strong>
+                  <span>SEC EXCHANGE LOUNGE · 赛前暖场</span>
+                </div>
+              </div>
+              <div class="lobby-room-pill">
+                <span>房间</span>
+                <strong id="lobby-room-code">----</strong>
+                <button id="lobby-copy" class="mini-btn">复制邀请</button>
+              </div>
+              <div class="ready-capsule">
+                <div class="ready-capsule-top">
+                  <span class="ready-label">已准备 <strong id="lobby-ready-count">0</strong> / <span id="lobby-ready-total">10</span></span>
+                  <span id="lobby-ready-status" class="ready-status">半数即开局</span>
+                </div>
+                <div class="ready-bar">
+                  <div id="lobby-ready-fill" class="ready-fill"></div>
+                  <span class="ready-threshold" title="半数即开局"></span>
+                </div>
+                <div id="lobby-ready-caption" class="ready-caption">房间默认 10 人 · 半数（5/10）准备即开局</div>
+              </div>
+              <div class="lobby-actions">
+                <button id="lobby-rules" class="pill-btn pill-btn--compact">规则</button>
+                <button id="lobby-theme" class="pill-btn pill-btn--compact">主题</button>
+                <button id="lobby-sound" class="pill-btn pill-btn--compact">音效</button>
+                <button id="lobby-leave" class="pill-btn pill-btn--compact pill-btn--danger">退出房间</button>
+              </div>
+            </header>
+
+            <aside class="lobby-roster-panel">
+              <div class="roster-head"><span>房间成员 <em>10</em></span><span id="lobby-ai-count">9 名 AI 已就位</span></div>
+              <div id="lobby-roster" class="lobby-roster"></div>
+              <button id="lobby-invite" class="invite-row">
+                <span><b>邀请好友加入</b><small>好友将替换 AI 占位 · 也可直接发房间号</small></span>
+                <span class="invite-code">#<span id="lobby-room-code-inline">----</span></span>
+              </button>
+            </aside>
+
+            <aside class="lobby-help">
+              <div class="help-title">大厅玩法 <span>WARM-UP</span></div>
+              <div class="help-row"><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>自由移动；走过地面道具自动拾取</span></div>
+              <div class="help-row"><span class="help-dot"></span><span>鼠标瞄准，点击投掷；抛物线带残影</span></div>
+              <div class="help-row"><span class="help-dot"></span><span>命中触发击飞、眩晕星星与 1.5 秒表情气泡</span></div>
+              <div class="help-row"><span class="help-dot"></span><span>半数准备即 3 秒倒计时；单人准备时 AI 自动跟随</span></div>
+            </aside>
+
+            <div class="lobby-bottom">
+              <div class="lobby-bottom-left">
+                <div id="lobby-host-note" class="host-note">你是房主</div>
+                <div class="speed-mini-wrap">
+                  <div id="lobby-speed" class="seg seg--mini">
+                    <button id="lobby-speed-standard" class="active">标准节奏</button>
+                    <button id="lobby-speed-fast">极速演练</button>
+                  </div>
+                  <span id="lobby-speed-nonhost" class="hidden"><span id="lobby-speed-nonhost-label">节奏：标准节奏</span></span>
+                </div>
+              </div>
+              <button id="lobby-ready-btn" class="ready-btn"><span class="btn-check"></span><span>准备开战</span></button>
+              <div class="lobby-bottom-right">
+                <span class="hint-line">WASD 移动 · 点击投掷 · 计划不如变化</span>
+                <span id="lobby-speed-label" class="hidden">标准节奏</span>
+              </div>
+            </div>
+
+            <div id="lobby-countdown" class="lobby-countdown hidden">
+              <div class="countdown-ring"><span id="lobby-countdown-num">3</span></div>
+              <div id="lobby-countdown-sub" class="countdown-sub">秒后自动开局 · 全员入场</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 主棋盘对局 -->
+    <section id="screen-game" class="screen hidden">
+      <div class="stage-shell">
+        <div class="stage-frame game-frame" id="game-frame">
+          <canvas id="game-canvas" width="3840" height="2160" aria-label="资本大富翁主棋盘"></canvas>
+          <div id="chat-input-wrap" class="chat-input-wrap hidden">
+            <input id="chat-input" type="text" maxlength="200" placeholder="在公屏发言…" autocomplete="off" spellcheck="false">
+            <button id="chat-send" type="button">发送</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  </div>
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

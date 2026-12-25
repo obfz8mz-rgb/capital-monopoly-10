@@ -1,0 +1,20 @@
+{
+  "name": "capital-monopoly-10",
+  "version": "1.0.0",
+  "private": true,
+  "description": "《资本大富翁：十人商战》——10 人同步商战派对网页游戏（可替换地图主题、AI 帮主、明暗群聊泄露、10 轮三幕剧）",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}

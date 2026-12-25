@@ -1,0 +1,19 @@
+{
+  "default": "deepsea",
+  "themes": [
+    {
+      "id": "deepsea",
+      "name": "深海金环",
+      "subtitle": "默认 · 深海军蓝 × 暖金几何",
+      "file": "/themes/board-deepsea.json",
+      "swatch": ["#0F1B33", "#FBBF24", "#22D3EE"]
+    },
+    {
+      "id": "aurora",
+      "name": "极光霓虹",
+      "subtitle": "替换主题 · 极光青紫 × 霓虹夜色",
+      "file": "/themes/board-aurora.json",
+      "swatch": ["#08202E", "#5EEAD4", "#C084FC"]
+    }
+  ]
+}
