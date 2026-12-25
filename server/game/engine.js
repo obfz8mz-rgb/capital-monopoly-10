@@ -63,7 +63,7 @@ export class GameError extends Error {
 export const MARKER_CATEGORY_LABELS = {
   bubble: '泡沫引爆',
   cnpc: '中石油名场面',
-  swan: '黑天鹅降临',
+  swan: '市场异动',
   leak: '暗群泄露',
   gang: '帮派剧变',
   comeback: '天台逆袭',
@@ -71,8 +71,8 @@ export const MARKER_CATEGORY_LABELS = {
 };
 
 const OPENING_NEWS = [
-  '大盘稳中向好（指方向向下）',
-  '大的要来了，建议让子弹先飞一会儿',
+  '开盘铃声一响，各位的仓位各凭本事',
+  '盘面风云变幻，帮主只负责记账',
   '这波是双赢，帮主赢两次',
   '草台班子经济学再次生效',
   '警惕合帮打金融牌，责任全在合帮',
@@ -872,19 +872,19 @@ export class GameEngine {
         category: 'cnpc',
         tone: 'gold',
         icon: 'bell',
-        kicker: '名场面 · 第 4/6/8 轮锁定触发',
+        kicker: '名场面 · 新股上市',
         title: '中国石油 A 股上市',
-        subtitle: '开盘 48.00 元 · +120% 诱多狂欢',
+        subtitle: '开盘 48.00 元 · +120%',
         lines: [
           '【巴菲特】已高位清仓【中国石油】全部筹码套现离场',
-          '首日 48.00 元之巅；从下一轮起每轮固定阴跌 -20%～-30%',
+          '首日开盘报 48.00 元（较发行价 +120%），今日交易开放',
           '全场唯一保留真实名称的公司与人物',
         ],
         durationMs: 3200,
         markerLabel: '中石油上市 · 巴菲特清仓',
-        markerDetail: '巴菲特提前清仓离场；中国石油上市首日 48.00 元（+120% 诱多区间）',
+        markerDetail: '巴菲特提前清仓离场；中国石油上市首日开盘 48.00 元（+120%）',
       });
-      this._bossFeed('巴菲特跑了，中石油上市了。这剧本帮主熟：首日 48 元，后面每轮固定阴跌 20%～30%，专治高位站岗。');
+      this._bossFeed('巴菲特跑了，中石油上市了。首日 48 元，后面怎么走，帮主不替它写剧本。');
       this._log('ipo', { stockId: CNPC.id, name: CNPC.name, price: CNPC.firstDayPrice, issuePrice: CNPC.issuePrice, special: 'cnpc', round });
       return company;
     }
@@ -1419,8 +1419,8 @@ export class GameEngine {
     if (cell.kind === 'swan') {
       const pos = player.cell;
       if (s.consumedSwanPositions.includes(pos)) {
-        this._recordLanding(player, '黑天鹅遗迹', '此格的黑天鹅已被触发过，如今风平浪静', 'muted');
-        this._notice(player.id, '黑天鹅遗迹：该格事件已触发过，本次无事发生', 'muted');
+        this._recordLanding(player, '异动遗迹', '此格的异动已被触发过，如今风平浪静', 'muted');
+        this._notice(player.id, '异动遗迹：该格事件已触发过，本次无事发生', 'muted');
         this._log('swan_relic', { playerId: player.id, pos });
         return;
       }
@@ -1429,24 +1429,24 @@ export class GameEngine {
         player.cards.shield -= 1;
         const drawn = s.swanPool.shift();
         const evName = drawn ? BLACK_SWAN_BY_ID[drawn]?.name : '未触发事件';
-        this._recordLanding(player, '黑天鹅 · 免死金牌', `${player.name} 使用【黑天鹅免死金牌】，硬生生挡下了本次黑天鹅`, 'shield');
-        this._addMarker('swan', `黑天鹅被免死 · ${evName}`, {
+        this._recordLanding(player, '未知异动 · 免死金牌', `${player.name} 使用【免死金牌】，硬生生挡下了本次异动`, 'shield');
+        this._addMarker('swan', `异动被免死 · ${evName}`, {
           durationMs: 2400,
-          detail: `${player.name} 踩中黑天鹅格，消耗黑天鹅免死金牌，抵消本次黑天鹅（${evName}）`,
+          detail: `${player.name} 踩中未知异动格，消耗免死金牌，抵消本次异动（${evName}）`,
         });
-        this._sys(`【黑天鹅】${player.name} 踩中黑天鹅格，但【黑天鹅免死金牌】发动，异象被硬生生挡了回去！`, {
+        this._sys(`【未知异动】${player.name} 踩中未知异动格，但【免死金牌】发动，异象被硬生生挡了回去！`, {
           kind: 'news',
           tone: 'cyan',
           ticker: true,
           icon: 'shield',
         });
-        this._notice(player.id, '【黑天鹅免死金牌】生效：本次黑天鹅被完全抵消', 'shield');
+        this._notice(player.id, '【免死金牌】生效：本次异动被完全抵消', 'shield');
         this._highlight({
           kind: 'swan-immune',
           tone: 'cyan',
           icon: 'shield',
-          kicker: '黑天鹅 · 免死金牌',
-          title: '免死金牌挡下黑天鹅',
+          kicker: '未知异动 · 免死金牌',
+          title: '免死金牌挡下异动',
           subtitle: `${player.name} 消耗 1 张免死金牌`,
           lines: [`被抵消的事件：${evName}`, '全场其他玩家不受本次事件影响'],
           durationMs: 2400,
@@ -1456,7 +1456,7 @@ export class GameEngine {
       }
       const evtId = s.swanPool.shift();
       if (!evtId) {
-        this._recordLanding(player, '黑天鹅遗迹', '黑天鹅事件池已空，风平浪静', 'muted');
+        this._recordLanding(player, '异动遗迹', '异动事件池已空，风平浪静', 'muted');
         return;
       }
       this._applyBlackSwan(evtId, player, pos);
@@ -1517,9 +1517,9 @@ export class GameEngine {
       s.market.rentDoubleUntilRound = Math.max(s.market.rentDoubleUntilRound, s.round + GAME.RENT_DOUBLE_ROUNDS);
       lines = [
         `【星辰电车】逆势 +60% · 消费板块其他 ${downCount} 只 -30%`,
-        `能源与通胀飙升：全场过路合作费 ×2，持续 ${GAME.RENT_DOUBLE_ROUNDS} 轮（至第 ${s.market.rentDoubleUntilRound} 轮）`,
+        '能源与通胀飙升：全场过路合作费临时上调 ×2',
       ];
-      detail = `星辰电车 +60%、消费 -30%；过路费 ×2 持续至第 ${s.market.rentDoubleUntilRound} 轮`;
+      detail = '星辰电车 +60%、消费 -30%；全场过路费 ×2';
       this._log('black_swan', { eventId, triggerId: triggerPlayer.id, pos, rentDoubleUntilRound: s.market.rentDoubleUntilRound });
     } else if (eventId === 'crash2015') {
       const listed = this.rng.shuffle(this._eventCompanies());
@@ -1658,14 +1658,14 @@ export class GameEngine {
       this._log('black_swan', { eventId, triggerId: triggerPlayer.id, pos, results });
     }
 
-    this._recordLanding(triggerPlayer, `黑天鹅 · ${ev.name}`, lines[0] || ev.summary, ev.tone === 'danger' ? 'danger' : 'warning');
-    this._sys(`【黑天鹅】${triggerPlayer.name} 踩中黑天鹅格，触发【${ev.name}】！`, { kind: 'news', tone: ev.tone === 'danger' ? 'danger' : 'warning', ticker: true, icon: 'swan' });
+    this._recordLanding(triggerPlayer, `未知异动 · ${ev.name}`, lines[0] || ev.summary, ev.tone === 'danger' ? 'danger' : 'warning');
+    this._sys(`【未知异动】${triggerPlayer.name} 踩中未知异动格，触发【${ev.name}】！`, { kind: 'news', tone: ev.tone === 'danger' ? 'danger' : 'warning', ticker: true, icon: 'eye' });
     this._highlight({
       kind: 'swan',
       category: 'swan',
       tone: ev.tone === 'danger' ? 'danger' : 'warning',
       icon: ev.icon || 'swan',
-      kicker: '历史黑天鹅 · 踩格触发',
+      kicker: '历史异动 · 踩格触发',
       title: ev.name,
       subtitle: ev.summary,
       lines,
@@ -1983,7 +1983,7 @@ export class GameEngine {
         settleRound,
         createdAt: this.now(),
       });
-      this._notice(p.id, `做空【${c.name}】500 股 @ ¥${entry.toFixed(2)}${c.special === 'cnpc' ? '（中石油价格由阴跌诅咒主导，不受打压冲击）' : '，并立刻打压股价 -6%'}；第 ${settleRound} 轮收盘结算`, 'card');
+    this._notice(p.id, `做空【${c.name}】500 股 @ ¥${entry.toFixed(2)}${c.special === 'cnpc' ? '（中石油不受普通做空打压冲击）' : '，并立刻打压股价 -6%'}；第 ${settleRound} 轮收盘结算`, 'card');
       this._sys(`【匿名做空】有人对【${c.name}】下了 500 股空单${c.special === 'cnpc' ? '' : '，盘面瞬间跳水 6%'}，下一轮结算见分晓`, {
         kind: 'market',
         tone: 'warning',
@@ -2619,7 +2619,7 @@ export class GameEngine {
     if (!['pump', 'dump'].includes(mode)) throw new GameError('未知操作方式');
     const stock = this._getStock(stockId);
     if (!stock || !stock.listed || stock.delisted) throw new GameError('请选择一家未退市的上市公司');
-    if (stock.special === 'cnpc') throw new GameError('中国石油价格由阴跌诅咒主导，公账资金无法操盘');
+    if (stock.special === 'cnpc') throw new GameError('中国石油不适用公账操盘');
     const amt = Number(payload.amount);
     if (![5000, 10000, 20000].includes(amt)) throw new GameError('操作金额仅支持 ¥5,000 / ¥10,000 / ¥20,000');
     if (gang.treasury < amt) throw new GameError(`公账余额不足：当前 ¥${Math.floor(gang.treasury).toLocaleString()}`);
@@ -2667,8 +2667,8 @@ const GROUP_LINES_FALLBACK = [
   '我怀疑群里有内鬼，但我不说是谁。',
   '这波消息先别外传，等收盘再看。',
   '说好的联合行动，谁先卖谁是内鬼。',
-  '收盘前记得跑，天台的风有点大。',
-  '别问，问就是稳中向好（指方向向下）。',
+  '别在群里发截图，小心被截胡。',
+  '别问，问就是帮主说得都对。',
 ];
 
 Object.assign(GameEngine.prototype, closingMethods);

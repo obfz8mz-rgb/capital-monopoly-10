@@ -469,7 +469,7 @@ export class TitleScreen {
     dots.forEach((d, di) => d.classList.toggle('active', di === i));
     const counter = q('#carousel-count');
     if (counter) counter.textContent = `${String(i + 1).padStart(2, '0')} / ${String(n).padStart(2, '0')}`;
-    const labels = ['玩法总览 · 十轮三幕剧', '股市狂飙与黑天鹅崩盘', '掰帮 vs 合帮 · 暗群泄露'];
+    const labels = ['玩法总览 · 十轮三幕剧', '股市波动与风险时刻', '掰帮 vs 合帮 · 暗群泄露'];
     const lb = q('#carousel-label');
     if (lb) lb.textContent = labels[i] || '';
     const cta = q('#carousel-cta');

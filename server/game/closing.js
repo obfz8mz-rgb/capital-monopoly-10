@@ -75,7 +75,7 @@ export const closingMethods = {
         const pct = ((cnpc.price - before) / before) * 100;
         cnpc.high = Math.max(cnpc.high ?? cnpc.price, before);
         cnpc.low = Math.min(cnpc.low ?? cnpc.price, cnpc.price);
-        const text = `【中国石油】阴跌 ${pct.toFixed(1)}%，收报 ¥${cnpc.price.toFixed(2)}（${before.toFixed(2)} → ${cnpc.price.toFixed(2)}）`;
+        const text = `【中国石油】收盘下跌 ${Math.abs(pct).toFixed(1)}%，收报 ¥${cnpc.price.toFixed(2)}（${before.toFixed(2)} → ${cnpc.price.toFixed(2)}）`;
         this._ticker(text, 'danger', 'oil');
         this._feed({ kind: 'news', senderId: 'system', senderName: '财经快讯', text, tone: 'danger' });
         if (!s.market.cnpcDropHighlighted) {
@@ -85,19 +85,19 @@ export const closingMethods = {
             category: 'cnpc',
             tone: 'danger',
             icon: 'oil',
-            kicker: '中石油名场面 · 阴跌诅咒',
-            title: '中石油阴跌开始',
+            kicker: '中石油名场面 · 行情波动',
+            title: '中国石油收盘下挫',
             subtitle: `首日 48.00 元 → 本轮 ${pct.toFixed(1)}% 收报 ¥${cnpc.price.toFixed(2)}`,
             lines: [
               '巴菲特早已高位清仓离场',
-              '从上市后的下一轮开始，无论散户如何接盘，每轮固定阴跌 -20%～-30%',
+              `本轮收报 ¥${cnpc.price.toFixed(2)}，较首日 48.00 元的开盘价回落 ${Math.abs(((cnpc.price - CNPC.firstDayPrice) / CNPC.firstDayPrice) * 100).toFixed(1)}%`,
               '高位站岗的接盘侠们，天台的风有点大',
             ],
             durationMs: 3000,
-            markerLabel: '中石油阴跌转折 · 首轮暴跌',
+            markerLabel: '中石油首轮下挫',
             markerDetail: `首日 48.00 元 → 第 ${s.round} 轮收报 ¥${cnpc.price.toFixed(2)}（${pct.toFixed(1)}%）`,
           });
-          this._bossFeed('中石油开始阴跌了。首日 48 元冲进去的朋友，帮主已在天台给你们留好位置。');
+          this._bossFeed('中石油今天收盘下挫了。首日 48 元冲进去的朋友，帮主已在天台给你们留好位置。');
         }
         this._log('cnpc_curse', { round: s.round, before, after: cnpc.price, pct: round2(pct) });
       }
@@ -144,23 +144,23 @@ export const closingMethods = {
         icon: 'bubble',
         kicker: '宏观机制 · 全盘过热',
         title: '1990 日本经济泡沫引爆',
-        subtitle: '连续 2 轮高于基准线 +35%',
+        subtitle: '全盘过热后的集中回调',
         lines: [
-          `全盘过热指数连续 2 轮高于 135% → 地产（${realtyCount} 只）、金融（${financeCount} 只）直接暴跌 -70%`,
+          `地产（${realtyCount} 只）、金融（${financeCount} 只）直接暴跌 -70%`,
           `所有个人与帮派的杠杆仓位瞬间强平爆仓：融资强平 ${forcedMargin.length} 笔 / 做空强平 ${forcedShorts.length} 笔`,
-          '全盘进入一轮“失去的十年”通缩期：下一轮业务合作费减半',
+          '全盘进入调整期，市场热度高位回落',
         ],
         durationMs: 3200,
         markerLabel: '1990 日本经济泡沫引爆',
-        markerDetail: `指数 2 连高于 135%；地产/金融 -70%；强平融资 ${forcedMargin.length} 笔、做空 ${forcedShorts.length} 笔；下一轮合作费减半`,
+        markerDetail: `地产/金融 -70%；强平融资 ${forcedMargin.length} 笔、做空 ${forcedShorts.length} 笔`,
       });
-      this._sys('1990 日本经济泡沫引爆：地产、金融板块暴跌 -70%，杠杆仓位强平爆仓；下一轮进入“失去的十年”（合作费减半）。', {
+      this._sys('1990 日本经济泡沫引爆：地产、金融板块暴跌 -70%，杠杆仓位强平爆仓；全盘进入调整期。', {
         kind: 'news',
         tone: 'danger',
         ticker: true,
         icon: 'bubble',
       });
-      this._bossFeed('泡沫破了！地产金融直接蒸发七成，杠杆仓位全部强平。失去的十年，从今天开始记账。');
+      this._bossFeed('泡沫破了！地产金融直接蒸发七成，杠杆仓位全部强平。各自保重。');
       this._log('bubble', {
         round: s.round,
         indexBefore,
@@ -217,7 +217,7 @@ export const closingMethods = {
           this._notice(p.id, `护盘任务未完成：本轮净买入【${target.name}】${netBuy} 股（需 ≥100 股），你被踢出掰帮，且本轮需缴 8% 保护费`, 'danger');
           this._addMarker('gang', `违抗护盘任务 · ${p.name} 被踢出掰帮`, {
             durationMs: 2600,
-            detail: `${p.name} 本轮净买入【${target.name}】${netBuy} 股（需 ≥100 股），被帮主踢出掰帮；下轮不再被选中`,
+            detail: `${p.name} 本轮净买入【${target.name}】${netBuy} 股（需 ≥100 股），被帮主踢出掰帮`,
           });
           this._log('insider_kick', { playerId: id, round: s.round, targetId: target.id, netBuy });
         } else {
@@ -233,7 +233,7 @@ export const closingMethods = {
           ticker: true,
           icon: 'boss',
         });
-        this._bossFeed(`拒不护盘？掰帮不养闲人。${names} 已被踢出，保护费照收，下轮也别想进帮。`);
+        this._bossFeed(`拒不护盘？掰帮不养闲人。${names} 已被踢出，保护费照收。`);
       }
     }
 
@@ -373,7 +373,7 @@ export const closingMethods = {
             markerLabel: `天台逆袭 · ${p.name} 破产重组`,
             markerDetail: `${p.name} 第 ${s.round} 轮现金归零/净资产为负，债务清零，获天使轮 ¥${amount}，下 2 轮风口翻倍`,
           });
-          this._bossFeed(`${p.name} 都破产了？没事，帮主给你发了张复活卡。天台逆袭嘛，下一轮保护费别忘了。`);
+      this._bossFeed(`${p.name} 都破产了？没事，帮主给你发了张复活卡。天台逆袭嘛，保护费别忘了。`);
         }
         this._log('bailout', { playerId: p.id, round: s.round, first, amount });
       }
@@ -488,7 +488,7 @@ export const closingMethods = {
     const totalFee = report.fees?.total || 0;
     const subsidyText = report.subsidies.map((x) => `${x.name}${x.kind === 'cash' ? ` +¥${x.amount.toLocaleString()}` : ` 获【${CARDS[x.cardId].name}】`}`).join('；');
     const lines = [
-      `全盘过热指数 ${s.market.index.toFixed(1)}% · 过热连击 ${s.market.hotStreak}/2${s.market.bubbleTriggered ? ' · 泡沫已引爆' : ''}`,
+      `全盘过热指数 ${s.market.index.toFixed(1)}%${s.market.bubbleTriggered ? ' · 市场热度已回落' : ''}`,
       totalFee > 0 ? `掰帮保护费：收取 ¥${totalFee.toLocaleString()}，帮内人分成 ¥${(report.fees.insiderShare || 0).toLocaleString()}` : '掰帮保护费：本轮无缴费',
       `逆风补贴：${subsidyText || '无'}`,
       report.bailouts.length ? `天台逆袭：${report.bailouts.map((b) => b.name).join('、')} 获兜底救济` : '天台逆袭：本轮无人触发',

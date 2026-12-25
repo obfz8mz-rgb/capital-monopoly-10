@@ -70,7 +70,7 @@ function iconForCell(cell) {
   if (cell.kind === 'gang') {
     return { short: 'short', shield: 'shield', exempt: 'exempt', intel: 'intel' }[cell.variant] || 'blackmarket';
   }
-  if (cell.kind === 'swan') return 'swan';
+  if (cell.kind === 'swan') return 'eye';
   return 'chart';
 }
 
@@ -244,14 +244,14 @@ export function drawBoardStatic(ctx, state, theme, art, time = 0) {
           bgAlt = special.swanRelic.bgAlt;
           ink = special.swanRelic.ink;
           accent = special.swanRelic.accent;
-          title = '黑天鹅遗迹';
+          title = '异动遗迹';
           kicker = '已触发';
         } else {
           bg = special.swan.bg;
           bgAlt = special.swan.bgAlt;
           ink = special.swan.ink;
           accent = special.swan.accent;
-          title = '黑天鹅';
+          title = '未知异动';
           kicker = '随机事件';
         }
       } else if (cell.kind === 'internet') {

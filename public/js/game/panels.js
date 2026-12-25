@@ -236,7 +236,7 @@ export const panelRenderers = {
       drawText(c, co.name, bx + 24, ry + 15, { size: 13.5, weight: 800, color: nameCol, maxWidth: 140 });
       // 副信息
       let sub = `${SECTORS[co.sector]?.label || ''}`;
-      if (co.special === 'cnpc') sub += co.delisted ? ' · 已退市' : co.ipoRound === s.round ? ' · 首日 48 元' : ' · 阴跌诅咒';
+      if (co.special === 'cnpc') sub += co.delisted ? ' · 已退市' : co.ipoRound === s.round ? ' · 首日 48 元' : ' · 特殊行情';
       else if (co.delisted) sub += ' · 已退市';
       else if (co.ownerId) sub += ` · ${this.playersById.get(co.ownerId)?.name || '—'}控股`;
       else if (co.ipoRound) sub += co.ipoRound === s.round ? ' · 今日上市' : ' · IPO';
@@ -434,7 +434,7 @@ export const panelRenderers = {
     const hintY = shortY + 44;
     let hint = '';
     if (co.special === 'cnpc') {
-      hint = co.ipoRound === s.round ? '中石油首日 48.00 元；次轮起每轮固定阴跌 -20%～-30%，不受普通交易冲击与做空打压影响。' : '阴跌诅咒：从上市次轮起每轮固定 -20%～-30%；无论散户如何接盘，收盘价由诅咒决定。';
+      hint = '中国石油行情由独立市场机制驱动，不适用普通买卖冲击与做空打压；请以实时盘面为准。';
     } else if (co.delisted) {
       hint = '公司已退市，持仓市值归零，无法继续交易。';
     } else if (co.ownerId === this.playerId) {

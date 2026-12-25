@@ -1096,8 +1096,8 @@ export class GameView {
       }
     } else if (def.kind === 'swan') {
       const consumed = (this.state.consumedSwanPositions || []).includes(pos);
-      title = consumed ? '黑天鹅遗迹' : '黑天鹅';
-      lines = [consumed ? '此格事件已触发过，转为普通遗迹格' : '踩中触发随机历史黑天鹅（每格整局仅一次）'];
+      title = consumed ? '异动遗迹' : '未知异动';
+      lines = [consumed ? '此格异动已发生，转为普通遗迹格' : '踩中触发随机市场异动（每格整局仅一次）'];
     } else if (def.kind === 'windfall') {
       title = def.name;
       lines = [def.desc];
@@ -1255,18 +1255,17 @@ export class GameView {
     c.strokeStyle = withAlpha(P.danger, 0.85);
     c.lineWidth = 1.6;
     c.stroke();
-    drawText(c, '警戒 135%', tx, y + 44, { size: 9.5, weight: 700, color: withAlpha(P.danger, 0.9), align: 'center' });
     // 状态
     let status = '';
     let sc = P.muted;
     if (m.bubbleTriggered) {
-      status = '泡沫已引爆 · 失去的十年';
+      status = '市场热度高位回落';
       sc = P.danger;
     } else if (m.hotStreak > 0) {
-      status = `过热连击 ${m.hotStreak}/${GAME.BUBBLE_ROUNDS} · 再热一轮就引爆`;
+      status = '市场偏热 · 注意波动';
       sc = P.gold;
     } else {
-      status = '基准 100% · 连续 2 轮 >135% 触发 1990 泡沫';
+      status = '基准 100% · 实时监测全盘热度';
       sc = P.muted;
     }
     drawText(c, status, x + 18, y + 43, { size: 9.8, weight: 600, color: sc, maxWidth: w - 160 });
@@ -1450,7 +1449,7 @@ export class GameView {
       if (s.you.windfallDoubleActive) tips.push(`风口翻倍 · 剩余至第 ${s.you.windfallDoubleUntil} 轮`);
       if (s.you.leftBoss) tips.push('已叛变退帮');
       if (s.you.cards?.exempt) tips.push('保护费豁免待命');
-      if (s.you.cards?.shield) tips.push('黑天鹅免死待命');
+    if (s.you.cards?.shield) tips.push('免死金牌待命');
       if (!tips.length) tips.push(s.you.isBossInsider ? '你本轮是掰帮帮内人 · 免 8% 保护费' : '帮外人 · 本轮需缴 8% 保护费');
       drawText(c, tips.join('   ·   '), 880, 789, { size: 11.2, weight: 600, color: P.muted, align: 'center', maxWidth: 540 });
     }
@@ -1583,7 +1582,7 @@ export class GameView {
     if (s.phase === 'opening') {
       drawIcon(c, 'bell', x + 40, y + h / 2, 28, P.gold);
       drawText(c, '开盘与播报', x + 66, y + 34, { size: 16, weight: 800, color: P.text });
-      drawText(c, '帮主正在点名、放话；新 IPO 与泡沫警戒已同步', x + 66, y + 60, { size: 11.5, weight: 500, color: P.muted, maxWidth: 520 });
+    drawText(c, '帮主正在点名、放话；新股与实时盘面已同步', x + 66, y + 60, { size: 11.5, weight: 500, color: P.muted, maxWidth: 520 });
       const remain = Math.max(0, (s.phaseEndsAt || 0) - this.serverNow());
       drawText(c, `${Math.ceil(remain / 1000)} 秒后进入同步掷骰`, x + w - 26, y + h / 2, { size: 12.5, weight: 700, color: P.gold, align: 'right' });
       return;

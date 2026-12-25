@@ -572,7 +572,7 @@ export const overlayRenderers = {
     // 高光打点摘要
     const mk = final.markers || { total: 0, byCategory: {} };
     const cA = mk.byCategory || {};
-    const summary = `本局高光打点 ${mk.total || 0} 处：泡沫引爆 ${cA.bubble || 0} · 中石油 ${cA.cnpc || 0} · 黑天鹅 ${cA.swan || 0} · 暗群泄露 ${cA.leak || 0} · 帮派剧变 ${cA.gang || 0} · 天台逆袭 ${cA.comeback || 0} · 终局 ${cA.final || 0}`;
+    const summary = `本局高光打点 ${mk.total || 0} 处：泡沫引爆 ${cA.bubble || 0} · 中石油 ${cA.cnpc || 0} · 市场异动 ${cA.swan || 0} · 暗群泄露 ${cA.leak || 0} · 帮派剧变 ${cA.gang || 0} · 天台逆袭 ${cA.comeback || 0} · 终局 ${cA.final || 0}`;
     drawText(c, summary, 960, 868, { size: 10.5, weight: 600, color: P.muted, align: 'center', maxWidth: 1380 });
     drawText(c, '高光时间码与全量事件日志已落盘（data/archive）；4K 录屏分片与双云高可用按当前排期后置。', 960, 890, { size: 9.2, weight: 500, color: P.dim, align: 'center', maxWidth: 1380 });
 
